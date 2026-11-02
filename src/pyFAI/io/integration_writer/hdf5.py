@@ -50,7 +50,7 @@ from .base import Writer
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["HDF5Writer"]
+__all__ = ["HDF5Writer", "frames_per_chunk"]
 
 
 # Activating compression has an important performance penalty and,
@@ -68,6 +68,20 @@ CMP = {}
 
 # Default size of a chunk: it should fit in the chunk cache of HDF5, 1 MiB by default
 CHUNK_BYTES = 1 << 20
+
+
+def frames_per_chunk(frame_shape, dtype, chunksize=None):
+    """Number of frames to store in one HDF5 chunk
+
+    :param frame_shape: shape of one frame (or element of the stack)
+    :param dtype: data type of the stack
+    :param chunksize: number of frames requested by the user, None for automatic
+    :return: `chunksize` if defined, else as many frames as fit in CHUNK_BYTES (at least 1)
+    """
+    if chunksize:
+        return int(chunksize)
+    nbytes = int(numpy.prod(frame_shape, dtype=numpy.int64)) * numpy.dtype(dtype).itemsize
+    return max(1, CHUNK_BYTES // max(nbytes, 1))
 
 
 
@@ -417,10 +431,7 @@ class HDF5Writer(Writer):
         :param dtype: data type of the stack
         :return: `chunksize` if defined, else the number of elements fitting in CHUNK_BYTES
         """
-        if self.chunksize:
-            return self.chunksize
-        nbytes = int(numpy.prod(element_shape, dtype=numpy.int64)) * numpy.dtype(dtype).itemsize
-        return max(1, CHUNK_BYTES // max(nbytes, 1))
+        return frames_per_chunk(element_shape, dtype, self.chunksize)
 
     def _init_stack(self, element_shape, dtype, nb_expected=0):
         """Define the chunk and the initial shape of the stacks of frames

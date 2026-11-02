@@ -31,15 +31,22 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "24/02/2026"
+__date__ = "02/11/2026"
 
 import json
 import logging
 import os
+import shutil
 import unittest
 from dataclasses import fields
 
+import fabio
+import h5py
+import numpy
+
+from ..app import diff_map
 from ..diffmap import DiffMap
+from ..integrator.azimuthal import AzimuthalIntegrator
 from ..io.diffmap_config import (
     CURRENT_VERSION,
     DataSet,
@@ -238,6 +245,63 @@ class TestDiffmapConfig(unittest.TestCase):
         self.assertEqual(parsed.zigzag_scan, config.zigzag_scan)
 
 
+class TestDiffMapChunksize(unittest.TestCase):
+    """Option --chunksize of diff_map (#2982)"""
+
+    def setUp(self):
+        self.tmpdir = os.path.join(UtilsTest.tempdir, "diffmap_chunksize")
+        os.makedirs(self.tmpdir, exist_ok=True)
+        ai = AzimuthalIntegrator(detector="Pilatus100k", dist=0.1, poni1=0.02, poni2=0.04, wavelength=1e-10)
+        self.poni = os.path.join(self.tmpdir, "geometry.poni")
+        ai.write(self.poni)
+        rng = UtilsTest.get_rng()
+        self.images = []
+        for i in range(9):
+            filename = os.path.join(self.tmpdir, f"frame_{i:04d}.edf")
+            fabio.edfimage.EdfImage(data=rng.poisson(100, ai.detector.shape).astype(numpy.float32)).write(filename)
+            self.images.append(filename)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmpdir)
+        self.tmpdir = None
+
+    def test_config(self):
+        "The option is stored in the configuration, and survives a round-trip"
+        dm = DiffMap()
+        _options, config = dm.parse(sysargv=["--no-gui", "--chunksize", "6"], with_config=True)
+        self.assertEqual(config.chunksize, 6)
+        self.assertEqual(DiffmapConfig.from_dict(config.as_dict()).chunksize, 6)
+        other = DiffMap()
+        other.set_config(config)
+        self.assertEqual(other.get_config().chunksize, 6)
+        _options, config = DiffMap().parse(sysargv=["--no-gui"], with_config=True)
+        self.assertIsNone(config.chunksize, "None by default")
+
+    def test_process(self):
+        "Chunks of 6 frames are 2 rows of 3: one row more than declared grows a whole chunk, trimmed at close"
+        output = os.path.join(self.tmpdir, "map.h5")
+        diff_map.main(["--no-gui", "-p", self.poni, "-t", "3", "-r", "2", "-c", "50",
+                       "-o", output, "--chunksize", "6"] + self.images)
+        with h5py.File(output, "r") as h5:
+            intensity = h5["entry_0000/pyFAI/result/intensity"]
+            self.assertEqual(intensity.chunks, (2, 3, 50))
+            self.assertEqual(intensity.shape, (3, 3, 50))
+            self.assertFalse(numpy.isnan(intensity[()]).all(axis=-1).any(), "every frame was written")
+            self.assertTrue(numpy.array_equal(h5["entry_0000/pyFAI/result/map_ptr"][()],
+                                              numpy.arange(9).reshape(3, 3)))
+
+    def test_default_chunks(self):
+        "Without --chunksize, a chunk holds a row in 1D and a single frame in 2D"
+        for extra, chunks in (([], (1, 3, 50)), (["--npt-azim", "8"], (1, 1, 8, 50))):
+            output = os.path.join(self.tmpdir, f"default_{len(extra)}.h5")
+            diff_map.main(["--no-gui", "-p", self.poni, "-t", "3", "-r", "3", "-c", "50", "-o", output]
+                          + extra + self.images)
+            with h5py.File(output, "r") as h5:
+                intensity = h5["entry_0000/pyFAI/result/intensity"]
+                self.assertEqual(intensity.chunks, chunks)
+                self.assertEqual(intensity.shape[:2], (3, 3))
+
+
 class TestListDataSet(unittest.TestCase):
     """Test ListDataSet serialization
     """
@@ -281,6 +345,7 @@ def suite():
     loader = unittest.defaultTestLoader.loadTestsFromTestCase
     testsuite = unittest.TestSuite()
     testsuite.addTest(loader(TestDiffmapConfig))
+    testsuite.addTest(loader(TestDiffMapChunksize))
     testsuite.addTest(loader(TestListDataSet))
     testsuite.addTest(loader(TestParseBliss))
     return testsuite

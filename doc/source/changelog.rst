@@ -17,12 +17,14 @@ Change-log of versions
     used by `pyFAI-integrate -o result.nxs` and `integrate1d/integrate2d(..., filename="result.nxs")` (#2982)
   * `HDF5Writer` and `AzintWriter` gain `chunksize`, the number of frames per HDF5 chunk (by default as many as fit in 1 MiB):
     the stacks grow by whole chunks and are trimmed to the frames written at close (#2982)
+  * `pyFAI-integrate` and `diff_map` gain the option `--chunksize` (also `chunksize` in the diff_map configuration) (#2982)
 
 - Bug fixes:
 
   * `integrate2d` now records `has_solidangle_correction` in its result, like `integrate1d`
   * `HDF5Writer`: errors appearing after the first frames are aligned on the intensity stack,
     and the mapping mode (`fast_scan_width`) stores the intensity instead of the whole input
+  * `diff_map`: a scan with more rows than declared no longer fails on `map_ptr`, all datasets grow together
 
 - Documentation:
 

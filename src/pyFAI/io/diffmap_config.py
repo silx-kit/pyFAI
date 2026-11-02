@@ -30,7 +30,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "24/08/2026"
+__date__ = "02/11/2026"
 __status__ = "development"
 __docformat__ = 'restructuredtext'
 
@@ -302,6 +302,7 @@ class DiffmapConfig:
     ai: WorkerConfig = None
     input_data: ListDataSet = None
     output_file: str = None
+    chunksize: int = None  # number of frames per HDF5 chunk, None for one row (1D) or one frame (2D)
 
 
     OPTIONAL: ClassVar[list] = []
