@@ -29,7 +29,7 @@ __author__ = "Edgar Gutiérrez Fernández "
 __contact__ = "edgar.gutierrez-fernandez@esr.fr"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "08/10/2025"
+__date__ = "02/11/2026"
 __status__ = "stable"
 __docformat__ = 'restructuredtext'
 
@@ -38,7 +38,7 @@ import logging
 import numpy
 
 from ..containers import Integrate1dFiberResult, Integrate2dFiberResult
-from ..io import save_integrate_result
+from ..io.integration_writer import save_integrate_result
 from ..method_registry import IntegrationMethod
 from ..units import ANGLE_UNITS, parse_fiber_unit, to_unit
 from ..utils.decorators import deprecated_warning

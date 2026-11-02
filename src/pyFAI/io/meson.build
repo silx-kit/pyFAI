@@ -1,3 +1,5 @@
+subdir('integration_writer')
+
 py.install_sources(
    ['__init__.py',
     '_json.py',

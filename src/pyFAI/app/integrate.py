@@ -32,7 +32,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "25/08/2026"
+__date__ = "02/11/2026"
 __satus__ = "production"
 
 import collections
@@ -47,9 +47,9 @@ import fabio
 import numpy
 
 from .. import date as pyFAI_date
-from .. import io, utils
+from .. import utils
 from .. import version as pyFAI_version
-from ..io import DefaultAiWriter, HDF5Writer
+from ..io.integration_writer import DefaultAiWriter, HDF5Writer, Writer
 from ..io.integration_config import WorkerConfig, WorkerFiberConfig
 from ..utils import header_utils, logging_utils
 from ..utils.shell import ProgressBar
@@ -499,7 +499,7 @@ class DataSource:
         return self._shape
 
 
-class MultiFileWriter(io.Writer):
+class MultiFileWriter(Writer):
     """Broadcast writing to different files for each frames"""
 
     def __init__(self, output_path, mode=HDF5Writer.MODE_ERROR):

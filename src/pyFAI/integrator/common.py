@@ -29,7 +29,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "10/09/2026"
+__date__ = "02/11/2026"
 __status__ = "stable"
 __docformat__ = 'restructuredtext'
 
@@ -43,7 +43,7 @@ from .. import units
 from ..containers import ErrorModel, Integrate1dResult, Integrate2dResult
 from ..engines import Engine
 from ..geometry import Geometry
-from ..io import DefaultAiWriter, save_integrate_result
+from ..io.integration_writer import DefaultAiWriter, save_integrate_result
 from ..method_registry import IntegrationMethod
 from ..utils import crc32
 from ..utils.decorators import deprecated, deprecated_args, deprecated_warning

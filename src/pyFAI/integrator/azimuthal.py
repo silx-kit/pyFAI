@@ -29,7 +29,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "20/09/2026"
+__date__ = "02/11/2026"
 __status__ = "stable"
 __docformat__ = 'restructuredtext'
 
@@ -49,7 +49,7 @@ from ..containers import (
     SeparateResult,
 )
 from ..engines import Engine
-from ..io import save_integrate_result
+from ..io.integration_writer import save_integrate_result
 from ..io.ponifile import PoniFile
 from ..method_registry import IntegrationMethod
 from ..utils import crc32

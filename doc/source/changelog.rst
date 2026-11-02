@@ -1,5 +1,5 @@
 :Author: Jérôme Kieffer
-:Date: 04/10/2026
+:Date: 02/11/2026
 :Keywords: changelog
 
 Change-log of versions
@@ -19,6 +19,8 @@ Change-log of versions
 - Documentation:
 
 - Code quality:
+
+  * The writers (`Writer`, `HDF5Writer`, `DefaultAiWriter`, `AsciiWriter`, `FabioWriter`) moved to the new `pyFAI.io.integration_writer` sub-package, still importable from `pyFAI.io` (#2982)
 
 - zzz commits over z month
 - Supports python 3.11-3.15
