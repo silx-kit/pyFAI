@@ -38,6 +38,7 @@ import os
 import pathlib
 import shutil
 import sys
+import threading
 import time
 import unittest
 
@@ -310,6 +311,81 @@ class TestHDF5Writer(unittest.TestCase):
         statinfo = os.stat(h5file)
         self.assertTrue(statinfo.st_size / 1e6 > nmbytes, f"file size ({statinfo.st_size}) is larger than dataset")
 
+    def test_chunksize(self):
+        "Stacks grow by whole chunks and are trimmed at close (#2982)"
+        h5file = os.path.join(self.tmpdir, "chunked.h5")
+        npt = 100
+        radial = numpy.linspace(1, 10, npt)
+        frames = UtilsTest.get_rng().random((10, npt)).astype(numpy.float32)
+        writer = io.HDF5Writer(filename=h5file, chunksize=4, append_frames=True)
+        writer.init({"nbpt_rad": npt})
+        dataset = writer.intensity_ds
+        self.assertEqual(dataset.chunks, (4, npt))
+        for i, frame in enumerate(frames):
+            if i < 5:
+                writer.write((radial, frame))
+            else:  # errors appear on the 6th frame
+                writer.write((radial, frame, numpy.sqrt(frame)))
+            self.assertEqual(dataset.shape[0] % 4, 0, f"multiple of the chunksize after frame {i}")
+            self.assertEqual(writer.error_ds is None or writer.error_ds.shape[0] == dataset.shape[0], True)
+        self.assertEqual(dataset.shape, (12, npt))
+        writer.close()
+        with h5py.File(h5file, "r") as h5:
+            nxdata = h5["entry_0000/integrate/results"]
+            self.assertEqual(nxdata["data"].shape, (10, npt))
+            self.assertEqual(nxdata["data_errors"].shape, (10, npt))
+            self.assertTrue(numpy.allclose(nxdata["data"][()], frames))
+            self.assertTrue(numpy.allclose(nxdata["data_errors"][5:], numpy.sqrt(frames[5:])))
+
+    def test_default_chunksize(self):
+        "By default a chunk holds as many frames as fit in 1 MiB"
+        h5file = os.path.join(self.tmpdir, "default_chunk.h5")
+        writer = io.HDF5Writer(filename=h5file)
+        writer.init({"nbpt_rad": 1000})
+        self.assertEqual(writer.intensity_ds.chunks, ((1 << 20) // 4000, 1000))
+        writer.close()
+        with self.assertRaises(ValueError):
+            io.HDF5Writer(filename=h5file, chunksize=0)
+
+    def test_chunksize_mapping(self):
+        "In mapping mode, the chunksize counts rows of `fast_scan_width` frames"
+        h5file = os.path.join(self.tmpdir, "mapping.h5")
+        npt, width = 30, 5
+        frames = UtilsTest.get_rng().random((12, npt)).astype(numpy.float32)
+        writer = io.HDF5Writer(filename=h5file, fast_scan_width=width, chunksize=2, append_frames=True)
+        writer.init({"nbpt_rad": npt})
+        self.assertEqual(writer.intensity_ds.chunks, (2, width, npt))
+        for frame in frames:
+            writer.write(frame)
+        self.assertEqual(writer.intensity_ds.shape, (4, width, npt))
+        writer.close()
+        with h5py.File(h5file, "r") as h5:
+            data = h5["entry_0000/integrate/results/data"][()]
+        self.assertEqual(data.shape, (3, width, npt))
+        self.assertTrue(numpy.array_equal(data.reshape(-1, npt)[:12], frames))
+
+    def test_concurrent_writes(self):
+        "Several threads writing frames at given indices while the stack grows"
+        h5file = os.path.join(self.tmpdir, "concurrent.h5")
+        npt, nthreads, nframes = 50, 4, 25
+        frames = UtilsTest.get_rng().random((nthreads * nframes, npt)).astype(numpy.float32)
+        writer = io.HDF5Writer(filename=h5file, chunksize=8)
+        writer.init({"nbpt_rad": npt})
+        radial = numpy.arange(npt)
+
+        def work(start):
+            for i in range(start, len(frames), nthreads):
+                writer.write((radial, frames[i]), i)
+
+        threads = [threading.Thread(target=work, args=(i,)) for i in range(nthreads)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        writer.close()
+        with h5py.File(h5file, "r") as h5:
+            self.assertTrue(numpy.array_equal(h5["entry_0000/integrate/results/data"][()], frames))
+
 
 class TestAzintWriter(unittest.TestCase):
     """Writer following the NXazint1d/NXazint2d application definitions (#2982)"""
@@ -414,6 +490,24 @@ class TestAzintWriter(unittest.TestCase):
             self.assertTrue(numpy.allclose(nxdata["azimuthal_axis"][()], results[0].azimuthal))
             self.assertEqual(nxdata["azimuthal_axis_edges"].shape, (37,))
             self.assertEqual(nxdata["azimuthal_axis"].attrs["units"], "degrees")
+
+    def test_chunksize(self):
+        filename = os.path.join(self.tmpdir, "chunked.nxs")
+        writer = io.AzintWriter(filename, chunksize=2)
+        writer.init()
+        results = [self.ai.integrate2d(frame, 100, 36, error_model="poisson") for frame in self.frames]
+        for res in results:
+            writer.write(res)
+            self.assertEqual(writer.intensity_ds.shape[0] % 2, 0)
+        self.assertEqual(writer.intensity_ds.chunks, (2, 36, 100))
+        self.assertEqual(writer.monitor_ds.shape, (4,))
+        writer.close()
+        with h5py.File(filename, "r") as h5:
+            entry = h5[h5.attrs["default"]]
+            self.assertEqual(entry["data/I"].shape, (3, 36, 100))
+            self.assertEqual(entry["data/I_errors"].shape, (3, 36, 100))
+            self.assertEqual(entry["monitor/data"].shape, (3,))
+            self.assertTrue(numpy.allclose(entry["data/I"][2], results[2].intensity, equal_nan=True))
 
     def test_inconsistent_frames(self):
         filename = os.path.join(self.tmpdir, "mixed.nxs")

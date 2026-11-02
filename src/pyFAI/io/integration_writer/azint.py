@@ -111,7 +111,7 @@ class AzintWriter(HDF5Writer):
 
     def __init__(self, filename, hpath=None, entry_template=None, append_frames=True, mode=HDF5Writer.MODE_ERROR,
                  instrument_name="unknown", source_name="unknown",
-                 source_type="Synchrotron X-ray Source", source_probe="x-ray"):
+                 source_type="Synchrotron X-ray Source", source_probe="x-ray", chunksize=None):
         """Constructor of a NXazint writer
 
         :param str filename: name of the file
@@ -123,9 +123,10 @@ class AzintWriter(HDF5Writer):
         :param str source_name: name of the facility
         :param str source_type: type of source, as in NXsource/type
         :param str source_probe: type of probe, as in NXsource/probe
+        :param int chunksize: number of frames per HDF5 chunk, by default as many as fit in 1 MiB
         """
         HDF5Writer.__init__(self, filename, hpath=hpath, entry_template=entry_template,
-                            append_frames=append_frames, mode=mode)
+                            append_frames=append_frames, mode=mode, chunksize=chunksize)
         self.instrument_name = instrument_name
         self.source_name = source_name
         self.source_type = source_type
@@ -277,15 +278,13 @@ class AzintWriter(HDF5Writer):
                 logger.warning("Normalization of shape %s does not match the frame %s: not saved",
                                norm.shape, self.frame_shape)
 
-        nframes = max(self.lima_cfg.get("number_of_frames", 0), 0)
-        self.shape = (nframes,) + self.frame_shape
-        self.chunk = (1,) + self.frame_shape
+        self._init_stack(self.frame_shape, result.intensity.dtype, self.lima_cfg.get("number_of_frames", 0))
         self.intensity_ds = self._require_dataset(self.DATASET_NAME, result.intensity.dtype)
         self.intensity_ds.attrs["long_name"] = "intensity"
 
         monitor_grp = self.nxs.new_class(entry, "monitor", "NXmonitor")
-        self.monitor_ds = monitor_grp.create_dataset("data", shape=(nframes,), maxshape=(None,),
-                                                     dtype=numpy.float64, fillvalue=numpy.nan)
+        self.monitor_ds = monitor_grp.create_dataset("data", shape=self.shape[:1], chunks=self.chunk[:1],
+                                                     maxshape=(None,), dtype=numpy.float64, fillvalue=numpy.nan)
         self.monitor_ds.attrs["long_name"] = "normalization factor (monitor) of each frame"
 
     def _require_dataset(self, name, dtype):
@@ -326,13 +325,7 @@ class AzintWriter(HDF5Writer):
             if sigma is not None and self.error_ds is None:
                 self.error_ds = self._require_dataset(self.DATASET_NAME + "_errors", sigma.dtype)
                 self.error_ds.attrs["long_name"] = "estimated intensity error"
-            datasets = [self.intensity_ds, self.monitor_ds]
-            if self.error_ds is not None:
-                datasets.append(self.error_ds)
-            nframes = max(index + 1, self.intensity_ds.shape[0])
-            for ds in datasets:
-                if ds.shape[0] < nframes:
-                    ds.resize(nframes, axis=0)
+            self._grow(index + 1)
             self.intensity_ds[index] = data.intensity
             if sigma is not None:
                 self.error_ds[index] = sigma
@@ -340,6 +333,13 @@ class AzintWriter(HDF5Writer):
             self.monitor_ds[index] = monitor
             if monitor != 1.0 and not self.entry_grp["monitor_applied"][()]:
                 self.entry_grp["monitor_applied"][()] = True
+
+    def _stack_datasets(self):
+        """List of the datasets stacking one element per frame: I, I_errors and monitor/data
+
+        :return: list of h5py.Dataset
+        """
+        return [ds for ds in (self.intensity_ds, self.error_ds, self.monitor_ds) if ds is not None]
 
     def flush(self, *args, **kwargs):
         """Flush the file on disk
@@ -353,9 +353,8 @@ class AzintWriter(HDF5Writer):
             self.nxs.flush()
 
     def close(self):
-        """Flush and close the file"""
-        if self.nxs:
-            with self._sem:
-                self.instrument_grp = None
-                self.monitor_ds = None
+        """Trim the stacks to the frames written, flush and close the file"""
         HDF5Writer.close(self)
+        with self._sem:
+            self.instrument_grp = None
+            self.monitor_ds = None

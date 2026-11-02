@@ -66,6 +66,9 @@ __all__ = ["HDF5Writer"]
 #     CMP = hdf5plugin.Bitshuffle()
 CMP = {}
 
+# Default size of a chunk: it should fit in the chunk cache of HDF5, 1 MiB by default
+CHUNK_BYTES = 1 << 20
+
 
 
 class HDF5Writer(Writer):
@@ -80,7 +83,8 @@ class HDF5Writer(Writer):
     MODE_APPEND = "append"
     MODE_OVERWRITE = "overwrite"
 
-    def __init__(self, filename, hpath=None, entry_template=None, fast_scan_width=None, append_frames=False, mode=MODE_ERROR):
+    def __init__(self, filename, hpath=None, entry_template=None, fast_scan_width=None, append_frames=False, mode=MODE_ERROR,
+                 chunksize=None):
         """
         Constructor of an HDF5 writer:
 
@@ -88,7 +92,14 @@ class HDF5Writer(Writer):
         :param str hpath: Name of the entry group that will contains the NXprocess.
         :param str entry_template: Formattable template to create a new entry (if hpath is not specified)
         :param int fast_scan_width: set it to define the width of
+        :param int chunksize: number of frames per HDF5 chunk (rows of `fast_scan_width` frames in mapping mode).
+                              By default, as many frames as fit in 1 MiB.
         """
+        if chunksize is not None:
+            chunksize = int(chunksize)
+            if chunksize < 1:
+                raise ValueError(f"chunksize must be a positive integer, got {chunksize}")
+        self.chunksize = chunksize
         Writer.__init__(self, filename)
         if entry_template is None:
             entry_template = "entry_{num:04}"
@@ -122,6 +133,8 @@ class HDF5Writer(Writer):
         self.has_error_values = False
         self.chunk = None
         self.shape = None
+        self._nb_written = 0  # number of elements (frames or rows) of the stacks actually written
+        self._nb_expected = 0  # number of elements announced by the acquisition
         self.ndim = None
         self._current_frame = None
         self._append_frames = append_frames
@@ -298,19 +311,15 @@ class HDF5Writer(Writer):
 
         if self.DATASET_NAME in self.nxdata_grp:
             del self.nxdata_grp[self.DATASET_NAME]
-        shape = list(chunk)
-        if self.lima_cfg.get("number_of_frames", 0) > 0:
-            if self.fast_scan_width is not None:
-                shape[0] = 1 + self.lima_cfg["number_of_frames"] // self.fast_scan_width
-            else:
-                shape[0] = self.lima_cfg["number_of_frames"]
+        nb_expected = self.lima_cfg.get("number_of_frames", 0)
+        if nb_expected > 0 and self.fast_scan_width is not None:
+            nb_expected = 1 + nb_expected // self.fast_scan_width
         dtype = self.lima_cfg.get("dtype")
         if dtype is None:
             dtype = numpy.float32
         else:
             dtype = numpy.dtype(dtype)
-        self.chunk = tuple(chunk)
-        self.shape = tuple(shape)
+        self._init_stack(chunk[1:], dtype, nb_expected)
         self.intensity_ds = self._require_dataset(self.DATASET_NAME, dtype=dtype)
         name = "Mapping " if self.fast_scan_width else "Scanning "
         name += "2D" if self.fai_cfg.do_2D else "1D"
@@ -386,24 +395,82 @@ class HDF5Writer(Writer):
 
         if self.DATASET_NAME in self.nxdata_grp:
             del self.nxdata_grp[self.DATASET_NAME]
-        shape = list(chunk)
-        if self.lima_cfg.get("number_of_frames", 0) > 0:
-            if self.fast_scan_width is not None:
-                shape[0] = 1 + self.lima_cfg["number_of_frames"] // self.fast_scan_width
-            else:
-                shape[0] = self.lima_cfg["number_of_frames"]
+        nb_expected = self.lima_cfg.get("number_of_frames", 0)
+        if nb_expected > 0 and self.fast_scan_width is not None:
+            nb_expected = 1 + nb_expected // self.fast_scan_width
         dtype = self.lima_cfg.get("dtype")
         if dtype is None:
             dtype = numpy.float32
         else:
             dtype = numpy.dtype(dtype)
-        self.chunk = tuple(chunk)
-        self.shape = tuple(shape)
+        self._init_stack(chunk[1:], dtype, nb_expected)
         self.intensity_ds = self._require_dataset(self.DATASET_NAME, dtype=dtype)
         name = "Mapping " if self.fast_scan_width else "Scanning "
         name += "2D" if self.fai_cfg.do_2D else "1D"
         name += " experiment"
         self.entry_grp["title"] = name
+
+    def _get_chunksize(self, element_shape, dtype):
+        """Number of elements of the stack in one HDF5 chunk
+
+        :param element_shape: shape of one element of the stack (frame or row of frames)
+        :param dtype: data type of the stack
+        :return: `chunksize` if defined, else the number of elements fitting in CHUNK_BYTES
+        """
+        if self.chunksize:
+            return self.chunksize
+        nbytes = int(numpy.prod(element_shape, dtype=numpy.int64)) * numpy.dtype(dtype).itemsize
+        return max(1, CHUNK_BYTES // max(nbytes, 1))
+
+    def _init_stack(self, element_shape, dtype, nb_expected=0):
+        """Define the chunk and the initial shape of the stacks of frames
+
+        :param element_shape: shape of one element of the stack (frame or row of frames)
+        :param dtype: data type of the stack
+        :param nb_expected: number of elements announced by the acquisition, 0 if unknown
+        """
+        element_shape = tuple(element_shape)
+        chunksize = self._get_chunksize(element_shape, dtype)
+        self._nb_expected = max(int(nb_expected), 0)
+        self._nb_written = 0
+        self.chunk = (chunksize,) + element_shape
+        self.shape = (self._nb_expected or chunksize,) + element_shape
+
+    def _stack_datasets(self):
+        """List of the datasets stacking one element per frame, along their first dimension
+
+        :return: list of h5py.Dataset
+        """
+        return [ds for ds in (self.intensity_ds, self.error_ds) if ds is not None]
+
+    def _grow(self, size):
+        """Resize the stacks so that they hold at least `size` elements
+
+        The stacks grow by whole chunks: the new size is rounded up to a multiple of the chunksize.
+        Stacks created after the first frames (like errors) are aligned on the intensity.
+        Must be called with `self._sem` acquired.
+
+        :param size: number of elements needed along the first dimension
+        """
+        self._nb_written = max(self._nb_written, size)
+        new_size = self.intensity_ds.shape[0]
+        if size > new_size:
+            chunksize = self.chunk[0]
+            new_size = chunksize * ((size + chunksize - 1) // chunksize)
+        for ds in self._stack_datasets():
+            if ds.shape[0] != new_size:
+                ds.resize(new_size, axis=0)
+
+    def _trim(self):
+        """Shrink the stacks to the number of elements written (or announced)
+
+        Removes the empty frames left by the growth by whole chunks.
+        Must be called with `self._sem` acquired.
+        """
+        size = max(self._nb_written, self._nb_expected)
+        for ds in self._stack_datasets():
+            if ds.shape[0] > size:
+                ds.resize(size, axis=0)
 
     def flush(self, radial=None, azimuthal=None, ip=None, oop=None):
         """
@@ -444,6 +511,7 @@ class HDF5Writer(Writer):
         if self.nxs:
             self.flush()
             with self._sem:
+                self._trim()
                 # Remove any links to HDF5 file
                 self.entry_grp = None
                 self.nxdata_grp = None
@@ -523,18 +591,12 @@ class HDF5Writer(Writer):
 
             if self.fast_scan_width:
                 index0, index1 = (index // self.fast_scan_width, index % self.fast_scan_width)
-                if index0 >= self.intensity_ds.shape[0]:
-                    self.intensity_ds.resize(index0 + 1, axis=0)
-                    if error is not None:
-                        self.error_ds.resize(index0 + 1, axis=0)
-                self.intensity_ds[index0, index1] = data
+                self._grow(index0 + 1)
+                self.intensity_ds[index0, index1] = intensity
                 if error is not None:
                     self.error_ds [index0, index1] = error
             else:
-                if index >= self.intensity_ds.shape[0]:
-                    self.intensity_ds.resize(index + 1, axis=0)
-                    if error is not None:
-                        self.error_ds.resize(index + 1, axis=0)
+                self._grow(index + 1)
                 self.intensity_ds[index] = intensity
                 if error is not None:
                     self.error_ds [index] = error
