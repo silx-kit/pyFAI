@@ -49,7 +49,7 @@ import numpy
 from .. import date as pyFAI_date
 from .. import utils
 from .. import version as pyFAI_version
-from ..io.integration_writer import DefaultAiWriter, HDF5Writer, Writer
+from ..io.integration_writer import AzintWriter, DefaultAiWriter, HDF5Writer, Writer
 from ..io.integration_config import WorkerConfig, WorkerFiberConfig
 from ..utils import header_utils, logging_utils
 from ..utils.shell import ProgressBar
@@ -699,6 +699,8 @@ def process(input_data, output, config, observer, write_mode=HDF5Writer.MODE_ERR
             writer = MultiFileWriter(output, mode=write_mode)
         elif output.endswith((".h5", ".hdf5")) or format_ in ("h5", "hdf5"):
             writer = HDF5Writer(output, hpath=entry_path, append_frames=True, mode=write_mode)
+        elif output.endswith(".nxs") or format_ in ("nxs", "azint"):
+            writer = AzintWriter(output, hpath=entry_path, append_frames=True, mode=write_mode)
         else:
             output_path = os.path.abspath(output)
             writer = MultiFileWriter(output_path, mode=write_mode)
@@ -825,7 +827,7 @@ http://bugs.debian.org/cgi-bin/bugreport.cgi?bug=697348"""
                         help="Directory or file where to store the output data")
     parser.add_argument("-f", "--format",
                         dest="format", default="None",
-                        help="output data format (can be used to enforce HDF5 in combination with --output)")
+                        help="output data format: 'hdf5' or 'nxs' (NXazint1d/NXazint2d) can be enforced in combination with --output")
     parser.add_argument("-s", "--slow-motor",
                         dest="slow", default=None,
                         help="Dimension of the scan on the slow direction (makes sense only with HDF5)")

@@ -29,6 +29,7 @@
 One class per output format, all derived from :class:`Writer`:
 
 - :class:`HDF5Writer`: stacks of 1D or 2D frames in a NeXus file (needs h5py)
+- :class:`AzintWriter`: stacks of 1D or 2D frames following the NXazint1d/NXazint2d application definitions (needs h5py)
 - :class:`DefaultAiWriter`: historical writer of the integrators (1D in ASCII, 2D with FabIO)
 - :class:`AsciiWriter`: one ASCII file per frame
 - :class:`FabioWriter`: one image file per frame, any format supported by FabIO
@@ -43,12 +44,13 @@ __status__ = "production"
 __docformat__ = 'restructuredtext'
 
 from .ascii import AsciiWriter
+from .azint import AzintWriter
 from .base import Writer
 from .default import DefaultAiWriter
 from .hdf5 import HDF5Writer
 from .image import FabioWriter
 
-__all__ = ["Writer", "HDF5Writer", "DefaultAiWriter", "AsciiWriter", "FabioWriter",
+__all__ = ["Writer", "HDF5Writer", "AzintWriter", "DefaultAiWriter", "AsciiWriter", "FabioWriter",
            "save_integrate_result"]
 
 
@@ -56,7 +58,10 @@ def save_integrate_result(filename, result, title="title", sample="sample", inst
     """Dispatcher for saving in different formats
     """
     if filename.endswith(".nxs"):
-        raise RuntimeError("Implement Nexus writer")
+        writer = AzintWriter(filename, mode=AzintWriter.MODE_APPEND, instrument_name=instrument)
+        writer.init()
+        writer.write(result)
+        writer.close()
     elif filename.endswith(".xrdml"):
         from ..xrdml import save_xrdml
         save_xrdml(filename, result)

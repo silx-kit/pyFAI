@@ -1085,6 +1085,7 @@ class AzimuthalIntegrator(Integrator):
         result._set_has_mask_applied(has_mask)
         result._set_polarization_factor(polarization_factor)
         result._set_normalization_factor(normalization_factor)
+        result._set_has_solidangle_correction(correctSolidAngle)
         result._set_metadata(metadata)
         result._set_dummy(self.empty)
         result._set_sum_signal(signal2d)

@@ -13,8 +13,12 @@ Change-log of versions
   * `MultiModule.display()` draws the modules of a detector and the displacement of the corners highlighted (#2956)
   * Median filtering on GPU is 3x faster: the comb sort now spreads over the whole workgroup and sorts (key, index) pairs, in local memory when the bin fits.
   * `Integrate2dResult.rebin1d()` gains `radial_range` and `azimuth_range`, to extract the pattern of an azimuthal sector out of a single 2D integration (#2961)
+  * New `AzintWriter` saving stacks of 1D or 2D integrated frames following the NeXus application definitions NXazint1d/NXazint2d,
+    used by `pyFAI-integrate -o result.nxs` and `integrate1d/integrate2d(..., filename="result.nxs")` (#2982)
 
 - Bug fixes:
+
+  * `integrate2d` now records `has_solidangle_correction` in its result, like `integrate1d`
 
 - Documentation:
 

@@ -224,6 +224,23 @@ class TestIntegrateApp(unittest.TestCase):
             self.assertIsNotNone(h5)
             self.assertEqual(h5["entry_0000/integrate/results/data"].shape[0], 2)
 
+    def test_fileseries_to_nxs(self):
+        "Output following NXazint1d/NXazint2d (#2982)"
+        data = numpy.array([[0, 0], [0, 100], [0, 0]])
+        file1 = self.create_edf_file("data1.edf", data)
+        file2 = self.create_edf_file("data2.edf", data)
+        for nbpt_azim, definition, shape in ((1, "NXazint1d", (2, 3)),
+                                             (4, "NXazint2d", (2, 4, 3))):
+            options = self.Options()
+            options.json = self.create_json(nbpt_azim=nbpt_azim)
+            options.output = os.path.join(self._test_path(), f"{definition}.nxs")
+            pyFAI.app.integrate.integrate_shell(options, [file1, file2])
+            with h5py.File(options.output, mode="r") as h5:
+                entry = h5[h5.attrs["default"]]
+                self.assertEqual(entry["definition"][()].decode(), definition)
+                self.assertEqual(entry["data/I"].shape, shape)
+                self.assertIn("nbpt_rad", entry["reduction/input"])
+
     def test_multiframes_to_h5(self):
         options = self.Options()
         data = numpy.array([[0, 0], [0, 100], [0, 0]])

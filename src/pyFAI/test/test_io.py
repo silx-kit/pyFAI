@@ -31,7 +31,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "20/09/2026"
+__date__ = "02/11/2026"
 
 import logging
 import os
@@ -311,6 +311,135 @@ class TestHDF5Writer(unittest.TestCase):
         self.assertTrue(statinfo.st_size / 1e6 > nmbytes, f"file size ({statinfo.st_size}) is larger than dataset")
 
 
+class TestAzintWriter(unittest.TestCase):
+    """Writer following the NXazint1d/NXazint2d application definitions (#2982)"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.ai = azimuthalIntegrator.AzimuthalIntegrator(detector="Pilatus100k", dist=0.1,
+                                                         poni1=0.02, poni2=0.04, wavelength=1e-10)
+        rng = UtilsTest.get_rng()
+        cls.frames = rng.poisson(100, (3,) + cls.ai.detector.shape).astype(numpy.float32)
+
+    def setUp(self):
+        self.tmpdir = os.path.join(UtilsTest.tempdir, "io_AzintWriter")
+        os.makedirs(self.tmpdir, exist_ok=True)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmpdir)
+        self.tmpdir = None
+
+    def check_common(self, entry, definition, results):
+        "Validate the fields shared by NXazint1d and NXazint2d"
+        self.assertEqual(entry["definition"][()].decode(), definition)
+        for key in ("solid_angle_applied", "polarization_applied", "normalization_applied", "monitor_applied"):
+            self.assertIn(key, entry)
+        self.assertTrue(entry["solid_angle_applied"][()])
+        self.assertFalse(entry["polarization_applied"][()])
+        self.assertTrue(entry["monitor_applied"][()], "frames are normalized by a monitor")
+        self.assertEqual(entry["instrument"].attrs["NX_class"], "NXinstrument")
+        self.assertEqual(entry["instrument/name"][()].decode(), "id00")
+        mono = entry["instrument/monochromator"]
+        self.assertAlmostEqual(mono["wavelength"][()], 1.0)
+        self.assertAlmostEqual(mono["energy"][()], 12.398, places=3)
+        self.assertEqual(mono["energy"].attrs["units"], "keV")
+        for key in ("name", "type", "probe"):
+            self.assertIn(key, entry["instrument/source"])
+        reduction = entry["reduction"]
+        self.assertEqual(reduction.attrs["NX_class"], "NXprocess")
+        for key in ("program", "version", "date", "reference", "note"):
+            self.assertIn(key, reduction)
+        self.assertEqual(reduction["input"].attrs["NX_class"], "NXparameters")
+        self.assertIn("nbpt_rad", reduction["input"])
+
+        nxdata = entry["data"]
+        self.assertEqual(nxdata.attrs["NX_class"], "NXdata")
+        self.assertEqual(entry.attrs["default"], "data")
+        self.assertEqual(nxdata.attrs["signal"], "I")
+        npt = len(results[0].radial)
+        self.assertEqual(nxdata["I"].shape, (len(results),) + results[0].intensity.shape)
+        self.assertEqual(nxdata["I_errors"].shape, nxdata["I"].shape)
+        for i, res in enumerate(results):
+            self.assertTrue(numpy.allclose(nxdata["I"][i], res.intensity, equal_nan=True), f"frame {i}")
+            self.assertTrue(numpy.allclose(nxdata["I_errors"][i], res.sigma, equal_nan=True), f"errors {i}")
+        self.assertTrue(numpy.allclose(nxdata["radial_axis"][()], results[0].radial))
+        edges = nxdata["radial_axis_edges"][()]
+        self.assertEqual(edges.shape, (npt + 1,))
+        self.assertTrue(numpy.allclose(0.5 * (edges[1:] + edges[:-1]), results[0].radial))
+        self.assertTrue(numpy.allclose(nxdata["norm"][()], results[0].sum_normalization))
+        self.assertTrue(numpy.allclose(entry["monitor/data"][()], [res.normalization_factor for res in results]))
+        return nxdata
+
+    def make_writer(self, filename, nbpt_azim=1):
+        writer = io.AzintWriter(filename, instrument_name="id00")
+        writer.init({"poni": dict(self.ai.get_config()), "nbpt_rad": 100,
+                     "nbpt_azim": nbpt_azim, "unit": "q_nm^-1"})
+        return writer
+
+    def test_1d(self):
+        filename = os.path.join(self.tmpdir, "azint1d.nxs")
+        writer = self.make_writer(filename)
+        results = [self.ai.integrate1d(frame, 100, unit="q_nm^-1", error_model="poisson",
+                                       normalization_factor=i + 2.0)
+                   for i, frame in enumerate(self.frames)]
+        for res in results:
+            writer.write(res)
+        writer.close()
+        with h5py.File(filename, "r") as h5:
+            entry = h5[h5.attrs["default"]]
+            nxdata = self.check_common(entry, "NXazint1d", results)
+            self.assertEqual(list(nxdata.attrs["axes"]), [".", "radial_axis"])
+            self.assertEqual(nxdata.attrs["interpretation"], "spectrum")
+            self.assertEqual(nxdata["radial_axis"].attrs["long_name"], "q")
+            self.assertEqual(nxdata["radial_axis"].attrs["units"], "1/nm")
+
+    def test_2d(self):
+        filename = os.path.join(self.tmpdir, "azint2d.nxs")
+        writer = self.make_writer(filename, nbpt_azim=36)
+        results = [self.ai.integrate2d(frame, 100, 36, unit="2th_deg", error_model="poisson",
+                                       normalization_factor=i + 2.0)
+                   for i, frame in enumerate(self.frames)]
+        for res in results:
+            writer.write(res)
+        writer.close()
+        with h5py.File(filename, "r") as h5:
+            entry = h5[h5.attrs["default"]]
+            nxdata = self.check_common(entry, "NXazint2d", results)
+            self.assertEqual(list(nxdata.attrs["axes"]), [".", "azimuthal_axis", "radial_axis"])
+            self.assertEqual(nxdata.attrs["interpretation"], "image")
+            self.assertEqual(nxdata["I"].shape, (3, 36, 100))
+            self.assertEqual(nxdata["norm"].shape, (36, 100))
+            self.assertEqual(nxdata["radial_axis"].attrs["long_name"], "2theta")
+            self.assertEqual(nxdata["radial_axis"].attrs["units"], "degrees")
+            self.assertTrue(numpy.allclose(nxdata["azimuthal_axis"][()], results[0].azimuthal))
+            self.assertEqual(nxdata["azimuthal_axis_edges"].shape, (37,))
+            self.assertEqual(nxdata["azimuthal_axis"].attrs["units"], "degrees")
+
+    def test_inconsistent_frames(self):
+        filename = os.path.join(self.tmpdir, "mixed.nxs")
+        writer = self.make_writer(filename)
+        writer.write(self.ai.integrate1d(self.frames[0], 100))
+        with self.assertRaises(ValueError):
+            writer.write(self.ai.integrate1d(self.frames[1], 50))
+        with self.assertRaises(ValueError):
+            writer.write(self.ai.integrate2d(self.frames[1], 100, 36))
+        with self.assertRaises(TypeError):
+            writer.write(self.frames[0])
+        writer.close()
+
+    def test_save_integrate_result(self):
+        filename = os.path.join(self.tmpdir, "single.nxs")
+        res = self.ai.integrate1d(self.frames[0], 100, filename=filename)
+        res = self.ai.integrate1d(self.frames[1], 100, filename=filename)
+        with h5py.File(filename, "r") as h5:
+            entries = [k for k, v in h5.items() if v.attrs.get("NX_class") == "NXentry"]
+            self.assertEqual(len(entries), 2, "the second integration is appended in a new entry")
+            entry = h5[h5.attrs["default"]]
+            self.assertEqual(entry["definition"][()].decode(), "NXazint1d")
+            self.assertTrue(numpy.allclose(entry["data/I"][0], res.intensity))
+            self.assertNotIn("I_errors", entry["data"])
+
+
 class TestFabIOWriter(unittest.TestCase):
     """TODO finish !"""
 
@@ -419,6 +548,7 @@ def suite():
     testsuite.addTest(loader(TestIsoTime))
     testsuite.addTest(loader(TestNexus))
     testsuite.addTest(loader(TestHDF5Writer))
+    testsuite.addTest(loader(TestAzintWriter))
     testsuite.addTest(loader(TestFabIOWriter))
     testsuite.addTest(loader(TestSpotWriter))
     testsuite.addTest(loader(TestXrdmlWriter))

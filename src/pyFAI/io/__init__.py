@@ -55,6 +55,7 @@ from .nexus import (
 )
 from .integration_writer import (
     AsciiWriter,
+    AzintWriter,
     DefaultAiWriter,
     FabioWriter,
     HDF5Writer,
@@ -64,4 +65,4 @@ from .integration_writer import (
 
 __all__ = ["get_isotime", "from_isotime", "is_hdf5", "Nexus", "h5py", "save_NXcansas",
            "save_NXmonpd", "FabioWriter", "Writer", "HDF5Writer", "save_integrate_result",
-           "DefaultAiWriter", "AsciiWriter"]
+           "DefaultAiWriter", "AsciiWriter", "AzintWriter"]

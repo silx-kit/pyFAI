@@ -1,6 +1,7 @@
 py.install_sources(
    ['__init__.py',
     'ascii.py',
+    'azint.py',
     'base.py',
     'default.py',
     'hdf5.py',
