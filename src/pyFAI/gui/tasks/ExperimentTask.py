@@ -75,7 +75,11 @@ def formatDetectorSizes(detector) -> tuple[str, str]:
 
 
 def formatDetectorConfiguration(detector) -> str:
-    """Return the complete detector configuration for the contextual info tooltip."""
+    """Return the detector's full configuration formatted for an info tooltip.
+
+    :param detector: Detector whose details are displayed in the experiment panel
+    :return: HTML-escaped, readable detector configuration
+    """
     configuration = {
         "class": detector.__class__.__name__,
         "shape": detector.shape,

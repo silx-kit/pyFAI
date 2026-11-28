@@ -45,7 +45,7 @@ import pyFAI.detectors
 import pyFAI.resources
 from pyFAI.gui.CalibrationContext import CalibrationContext
 from pyFAI.gui.CalibrationWindow import CalibrationWindow
-from pyFAI.gui.tasks.ExperimentTask import formatDetectorSizes
+from pyFAI.gui.tasks.ExperimentTask import formatDetectorConfiguration, formatDetectorSizes
 
 _logger = logging.getLogger(__name__)
 
@@ -131,6 +131,20 @@ class TestFormatDetectorSizes(unittest.TestCase):
         size, pixelSize = formatDetectorSizes(detector)
         self.assertEqual(size, "100 × 200")
         self.assertEqual(pixelSize, "N.A.")
+
+    def test_full_configuration_includes_binned_and_native_details(self):
+        detector = pyFAI.detectors.Detector(pixel1=1e-4, pixel2=2e-4, max_shape=(100, 200))
+        detector.binning = (2, 2)
+
+        details = formatDetectorConfiguration(detector)
+
+        self.assertIn("max_shape", details)
+        self.assertIn("binning", details)
+        self.assertIn("pixel1", details)
+        self.assertIn("pixel2", details)
+        self.assertIn("configuration", details)
+        size, pixelSize = formatDetectorSizes(detector)
+        self.assertEqual((size, pixelSize), ("50 × 100", "200.0 × 400.0"))
 
 
 def suite():
