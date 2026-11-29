@@ -74,7 +74,7 @@ class TestDetector(unittest.TestCase):
             logger.debug("Detector name: %s config %s, same as factory %s",
                          name, config, res)
             self.assertEqual(res, True, name)
-            self.assert_(isinstance(det.pretty_print(), str))
+            self.assertEqual(isinstance(det.pretty_print(), str), True)
 
     def test_reading_non_default_args(self):
         config = {"pixel1": 1, "pixel2": 2, "orientation":3}
