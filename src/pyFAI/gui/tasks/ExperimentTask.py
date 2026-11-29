@@ -67,7 +67,7 @@ def formatDetectorConfiguration(detector) -> str:
             table_lst.append("</tr>")
         table_lst.append("</table>")
         detector_config = " ".join(table_lst)
-    return f"<b>Detector configuration</b><br>{detector_config}"
+    return f"<b>Detector configuration:</b><br>{detector_config}"
 
 
 class ExperimentTask(AbstractCalibrationTask):

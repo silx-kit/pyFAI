@@ -314,8 +314,8 @@ class Detector(metaclass=DetectorMeta):
         else:
             res.append(f"Pixel size: {to_eng(self._pixel1)}m, {to_eng(self._pixel2)}m")
         res.append(f"Shape: {self.shape}")
-        res.append(f"Max shape: {self.max_shape}"),
-        res.append(f"Binning: {self.binning}"),
+        res.append(f"Max shape: {self.max_shape}")
+        res.append(f"Binning: {self.binning}")
         # "configuration": detector.get_config(),
         if self.orientation:
             res.append(f"Orientation: {self.orientation.name} ({self.orientation.value})")
