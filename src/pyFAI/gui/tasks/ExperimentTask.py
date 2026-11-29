@@ -24,9 +24,11 @@
 
 __authors__ = ["Valentin Valls", "Jérôme Kieffer"]
 __license__ = "MIT"
-__date__ = "25/08/2026"
+__date__ = "29/11/2026"
 
+import html
 import logging
+import os
 
 import numpy
 import silx.gui.plot
@@ -45,6 +47,27 @@ from ..utils import FilterBuilder, units, validators
 from .AbstractCalibrationTask import AbstractCalibrationTask
 
 _logger = logging.getLogger(__name__)
+
+
+def formatDetectorConfiguration(detector) -> str:
+    """Return the detector's full configuration formatted for an info tooltip.
+
+    :param detector: Detector whose details are displayed in the experiment panel
+    :return: HTML-escaped, readable detector configuration
+    """
+    detector_config = html.escape(detector.pretty_print())
+    if ":" in detector_config:
+        table_lst  = ["<table>"]
+        for line in detector_config.split(os.linesep):
+            table_lst.append("<tr>")
+            for item in line.split(":", 1):
+                table_lst.append("<td>")
+                table_lst.append(item)
+                table_lst.append("</td>")
+            table_lst.append("</tr>")
+        table_lst.append("</table>")
+        detector_config = " ".join(table_lst)
+    return f"<b>Detector configuration</b><br>{detector_config}"
 
 
 class ExperimentTask(AbstractCalibrationTask):
@@ -339,14 +362,29 @@ class ExperimentTask(AbstractCalibrationTask):
             self._detectorOrientationValue.setText("")
             self._detectorSensorLabel.setText("")
             self._detectorSensorName.setText("")
+
+            self._detectorPixelSize.setToolTip("")
+            self._detectorSize.setToolTip("")
+            self._detectorOrientationName.setToolTip("")
+            self._detectorOrientationValue.setToolTip("")
+            self._detectorSensorLabel.setToolTip("")
+            self._detectorSensorName.setToolTip("")
+
             self._detectorParallax.setChecked(False)
             self._detectorParallax.setVisible(False)
             self._detectorFileDescription.setEnabled(False)
             self._detectorFileDescriptionTitle.setEnabled(False)
 
         else:
+            detector_long_config = formatDetectorConfiguration(detector)
+            self._detectorPixelSize.setToolTip(detector_long_config)
+            self._detectorSize.setToolTip(detector_long_config)
+            self._detectorOrientationName.setToolTip(detector_long_config)
+            self._detectorOrientationValue.setToolTip(detector_long_config)
+            self._detectorSensorLabel.setToolTip(detector_long_config)
+            self._detectorSensorName.setToolTip(detector_long_config)
             self._detectorLabel.setStyleSheet("QLabel { }")
-            text = [str(s) for s in detector.max_shape]
+            text = [str(s) for s in detector.shape]
             text = " × ".join(text)
             self._detectorSize.setText(text)
             try:

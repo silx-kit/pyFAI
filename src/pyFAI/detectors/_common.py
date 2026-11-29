@@ -32,7 +32,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "10/11/2026"
+__date__ = "29/11/2026"
 __status__ = "stable"
 
 import copy
@@ -288,7 +288,7 @@ class Detector(metaclass=DetectorMeta):
 
 
     def __repr__(self):
-        """Nice representation of the instance
+        """Nice representation of the instance, single-liner
         """
         txt = f"Detector {self.name}"
         if self.splinefile:
@@ -302,6 +302,26 @@ class Detector(metaclass=DetectorMeta):
         if self.sensor:
             txt += f"\t {self.sensor}"
         return txt
+
+    def pretty_print(self):
+        """Nice representation of the instance, multiline
+        """
+        res = [f"Detector: {self.name}"]
+        if self.splinefile:
+            res.append(f"Spline: {self.splinefile}")
+        if (self._pixel1 is None) or (self._pixel2 is None):
+            return "Undefined detector"
+        else:
+            res.append(f"Pixel size: {to_eng(self._pixel1)}m, {to_eng(self._pixel2)}m")
+        res.append(f"Shape: {self.shape}")
+        res.append(f"Max shape: {self.max_shape}"),
+        res.append(f"Binning: {self.binning}"),
+        # "configuration": detector.get_config(),
+        if self.orientation:
+            res.append(f"Orientation: {self.orientation.name} ({self.orientation.value})")
+        if self.sensor:
+            res.append(f"Sensor: {self.sensor}")
+        return os.linesep.join(res)
 
     def __copy__(self):
         """
