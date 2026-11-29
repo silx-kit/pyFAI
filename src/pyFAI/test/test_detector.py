@@ -3,7 +3,7 @@
 #    Project: Fast Azimuthal Integration
 #             https://github.com/silx-kit/pyFAI
 #
-#    Copyright (C) 2013-2025 European Synchrotron Radiation Facility, Grenoble, France
+#    Copyright (C) 2013-2026 European Synchrotron Radiation Facility, Grenoble, France
 #
 #    Principal author:       Jérôme Kieffer (Jerome.Kieffer@ESRF.eu)
 #
@@ -32,7 +32,7 @@ __author__ = "Picca Frédéric-Emmanuel, Jérôme Kieffer",
 __contact__ = "picca@synchrotron-soleil.fr"
 __license__ = "MIT+"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "03/09/2026"
+__date__ = "29/11/2026"
 
 import logging
 import os
@@ -57,7 +57,7 @@ class TestDetector(unittest.TestCase):
 
     def test_detector_instanciate(self):
         """
-        this method try to instantiate all the detectors
+        this method try to instantiate all registered detectors
         """
         for name, klass in ALL_DETECTORS.items():
             det = klass()
@@ -74,6 +74,7 @@ class TestDetector(unittest.TestCase):
             logger.debug("Detector name: %s config %s, same as factory %s",
                          name, config, res)
             self.assertEqual(res, True, name)
+            self.assertEqual(isinstance(det.pretty_print(), str), True)
 
     def test_reading_non_default_args(self):
         config = {"pixel1": 1, "pixel2": 2, "orientation":3}
