@@ -501,7 +501,11 @@ def load_nexus(filename):
             raise RuntimeError(f"Unsupported application definition: {ad}, please fill in a bug")
 
         result._set_compute_engine(autodecode(cfg_grp["compute_engine"][()]))
-        result._set_has_solidangle_correction(cfg_grp["has_solidangle_correction"][()])
+        sac_ds = cfg_grp["has_solidangle_correction"]
+        # files written before #3005 have no `interpretation`, only the boolean
+        result._set_has_solidangle_correction(SolidAngleCorrection.parse(autodecode(sac_ds.attrs["interpretation"])
+                                                                         if "interpretation" in sac_ds.attrs
+                                                                         else int(sac_ds[()])))
         if "integration_method" in cfg_grp:
             result._set_method(IntegrationMethod.select_method(**json.loads(cfg_grp["integration_method"][()]))[0])
         result._set_has_dark_correction(cfg_grp["has_dark_correction"][()])

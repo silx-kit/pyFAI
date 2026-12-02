@@ -297,6 +297,31 @@ class TestNexus(unittest.TestCase):
                     self.assertEqual(found[0].attrs["interpretation"], expected, f"{writer.__name__}, {mode!r}")
                 os.unlink(fname)
 
+    @unittest.skipIf(h5py.version.version_tuple < (2, 9), "h5py too old")
+    def test_solidangle_read_back(self):
+        """`load_nexus` gives back the enum, also for files without `interpretation` (#3005)"""
+        ai = azimuthalIntegrator.AzimuthalIntegrator(dist=0.1, wavelength=1e-10, detector="Pilatus100k")
+        img = numpy.ones(ai.detector.shape)
+        fname = os.path.join(self.tmpdir, "solidangle_read_back.h5")
+        for mode in SolidAngleCorrection:
+            res = ai.integrate1d(img, 100, unit="2th_deg", error_model="poisson", correctSolidAngle=mode)
+            io.nexus.save_NXmonpd(fname, res)
+            back = io.nexus.load_nexus(fname).has_solidangle_correction
+            self.assertIsInstance(back, SolidAngleCorrection)
+            self.assertIs(back, mode)
+            if mode != SolidAngleCorrection.ABSOLUTE:  # a file only holding the boolean cannot tell
+                with h5py.File(fname, "a") as h5:
+                    del self._find(h5, "has_solidangle_correction")[0].attrs["interpretation"]
+                legacy = io.nexus.load_nexus(fname).has_solidangle_correction
+                self.assertIs(legacy, mode)
+            os.unlink(fname)
+
+    @staticmethod
+    def _find(h5, name):
+        found = []
+        h5.visititems(lambda path, obj: found.append(obj) if path.split("/")[-1] == name else None)
+        return found
+
 
 class TestHDF5Writer(unittest.TestCase):
     def setUp(self):
