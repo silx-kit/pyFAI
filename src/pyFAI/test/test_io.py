@@ -31,7 +31,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "20/09/2026"
+__date__ = "02/12/2026"
 
 import logging
 import os
@@ -47,6 +47,7 @@ import numpy
 
 from .. import io
 from ..integrator import azimuthal as azimuthalIntegrator
+from ..containers import SolidAngleCorrection
 from ..io import spots
 from ..io.ponifile import PoniFile
 from .utilstest import UtilsTest
@@ -275,6 +276,26 @@ class TestNexus(unittest.TestCase):
             self.assertEqual(len(nxs.get_entries()), 1)
         # clean up
         os.unlink(fname)
+
+    @unittest.skipIf(h5py.version.version_tuple < (2, 9), "h5py too old")
+    def test_solidangle_interpretation(self):
+        """The kind of solid-angle correction is saved as text in the `interpretation` attribute (#3005)"""
+        ai = azimuthalIntegrator.AzimuthalIntegrator(dist=0.1, wavelength=1e-10, detector="Pilatus100k")
+        img = numpy.ones(ai.detector.shape)
+        for mode, expected in ((False, "OFF"), (True, "RELATIVE"),
+                               (SolidAngleCorrection.RELATIVE, "RELATIVE"),
+                               (SolidAngleCorrection.ABSOLUTE, "ABSOLUTE")):
+            res = ai.integrate1d(img, 100, unit="2th_deg", error_model="poisson", correctSolidAngle=mode)
+            for writer, name in ((io.nexus.save_NXmonpd, "has_solidangle_correction"),
+                                 (io.nexus.save_NXazint1d, "solid_angle_applied")):
+                fname = os.path.join(self.tmpdir, f"{writer.__name__}_{expected}.h5")
+                writer(fname, res)
+                found = []
+                with h5py.File(fname, "r") as h5:
+                    h5.visititems(lambda path, obj: found.append(obj) if path.split("/")[-1] == name else None)
+                    self.assertEqual(len(found), 1, f"{writer.__name__} saves one `{name}`")
+                    self.assertEqual(found[0].attrs["interpretation"], expected, f"{writer.__name__}, {mode!r}")
+                os.unlink(fname)
 
 
 class TestHDF5Writer(unittest.TestCase):

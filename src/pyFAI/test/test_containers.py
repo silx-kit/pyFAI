@@ -31,7 +31,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jérôme.Kieffer@esrf.fr"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "24/11/2026"
+__date__ = "02/12/2026"
 
 import copy
 import logging
@@ -741,11 +741,59 @@ class TestRebin1dSector(unittest.TestCase):
             res2d.to_1dresults(radial_range=(30.0, 40.0))
 
 
+class TestSolidAngleCorrection(unittest.TestCase):
+    """The enum behind `correctSolidAngle` (#3005)"""
+
+    def test_values(self):
+        SAC = containers.SolidAngleCorrection
+        self.assertEqual((SAC.OFF, SAC.RELATIVE, SAC.ABSOLUTE), (0, 1, 2))
+        self.assertEqual([i.name for i in SAC], ["OFF", "RELATIVE", "ABSOLUTE"])
+
+    def test_parse_enum(self):
+        SAC = containers.SolidAngleCorrection
+        for member in SAC:
+            self.assertIs(SAC.parse(member), member)
+
+    def test_parse_bool_none(self):
+        "historical boolean API: True is the relative correction"
+        SAC = containers.SolidAngleCorrection
+        self.assertIs(SAC.parse(True), SAC.RELATIVE)
+        self.assertIs(SAC.parse(False), SAC.OFF)
+        self.assertIs(SAC.parse(None), SAC.OFF)
+
+    def test_parse_int(self):
+        SAC = containers.SolidAngleCorrection
+        for value, member in enumerate(SAC):
+            self.assertIs(SAC.parse(value), member)
+        self.assertIs(SAC.parse(numpy.int64(2)), SAC.ABSOLUTE)
+        for value in (-1, 3):
+            with self.assertRaises(ValueError):
+                SAC.parse(value)
+
+    def test_parse_str(self):
+        "case insensitive, the beginning of the name is enough"
+        SAC = containers.SolidAngleCorrection
+        for text, member in (("off", SAC.OFF), ("Relative", SAC.RELATIVE), ("REL", SAC.RELATIVE),
+                             ("absolute", SAC.ABSOLUTE), (" abs ", SAC.ABSOLUTE), ("A", SAC.ABSOLUTE)):
+            self.assertIs(SAC.parse(text), member, text)
+        for text in ("", "   ", "foo", "absolutely"):
+            with self.assertRaises(ValueError, msg=repr(text)):
+                SAC.parse(text)
+
+    def test_truthiness(self):
+        "the enum can still be used as a boolean"
+        SAC = containers.SolidAngleCorrection
+        self.assertFalse(SAC.OFF)
+        self.assertTrue(SAC.RELATIVE)
+        self.assertTrue(SAC.ABSOLUTE)
+
+
 def suite():
     loader = unittest.defaultTestLoader.loadTestsFromTestCase
     testsuite = unittest.TestSuite()
     testsuite.addTest(loader(TestContainer))
     testsuite.addTest(loader(TestRebin1dSector))
+    testsuite.addTest(loader(TestSolidAngleCorrection))
     return testsuite
 
 
