@@ -1064,6 +1064,33 @@ class TestRadialAzimuthalScale(unittest.TestCase):
         ## TODO next fiber units PR
         ...
 
+class TestSolidAngleCorrection(unittest.TestCase):
+    """Relative/absolute solid-angle correction, #3005"""
+
+    def test_bug_3005(self):
+        """`correctSolidAngle` accepts 0 (off), 1 (relative, same as True) and 2 (absolute).
+
+        The absolute solid angle is the relative one multiplied by pix1*pix2/dist²,
+        a constant: the intensity is the relative one divided by this factor.
+        """
+        detector = detector_factory("Pilatus100k")
+        data = UtilsTest.get_rng().random(detector.shape) + 1.0
+        for dist in (0.1, 0.2):
+            ai = AzimuthalIntegrator(dist=dist, poni1=0.02, poni2=0.02,
+                                     wavelength=1e-10, detector=detector)
+            factor = ai.pixel1 * ai.pixel2 / dist ** 2
+            kwargs = {"data": data, "npt": 100, "unit": "2th_deg", "method": ("no", "histogram", "cython")}
+            off = ai.integrate1d(correctSolidAngle=0, **kwargs)
+            ref = ai.integrate1d(correctSolidAngle=True, **kwargs)
+            rel = ai.integrate1d(correctSolidAngle=1, **kwargs)
+            absolute = ai.integrate1d(correctSolidAngle=2, **kwargs)
+            self.assertTrue(numpy.allclose(ref.intensity, rel.intensity), f"relative == True, dist={dist}")
+            self.assertFalse(numpy.allclose(off.intensity, rel.intensity), f"off != relative, dist={dist}")
+            self.assertTrue(numpy.allclose(absolute.intensity, rel.intensity / factor, rtol=1e-4),
+                            f"absolute == relative / (pix1*pix2/dist²), dist={dist}")
+            self.assertTrue(numpy.allclose(absolute.sigma, rel.sigma / factor, rtol=1e-4),
+                            f"sigma scales like the intensity, dist={dist}")
+
 
 def suite():
     loader = unittest.defaultTestLoader.loadTestsFromTestCase
@@ -1076,6 +1103,7 @@ def suite():
     testsuite.addTest(loader(TestRange))
     testsuite.addTest(loader(TestFlexible2D))
     testsuite.addTest(loader(TestUnweighted))
+    testsuite.addTest(loader(TestSolidAngleCorrection))
     return testsuite
 
 
