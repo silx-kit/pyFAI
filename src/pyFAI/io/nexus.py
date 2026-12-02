@@ -30,7 +30,7 @@ __author__ = "Jerome Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "25/08/2026"
+__date__ = "02/12/2026"
 __status__ = "production"
 __docformat__ = 'restructuredtext'
 
@@ -42,7 +42,7 @@ import sys
 import time
 
 from .. import version
-from ..containers import ErrorModel, Integrate1dResult
+from ..containers import ErrorModel, Integrate1dResult, SolidAngleCorrection
 from ..method_registry import IntegrationMethod
 from ..units import hc
 from ..utils.decorators import deprecated
@@ -546,6 +546,7 @@ def _save_pyFAI(nexus, entry_grp, result):
     col_grp["has_dark_correction"] = result.has_dark_correction
     col_grp["has_flat_correction"] = result.has_flat_correction
     col_grp["has_solidangle_correction"] = result.has_solidangle_correction
+    col_grp["has_solidangle_correction"].attrs["interpretation"] = SolidAngleCorrection.parse(result.has_solidangle_correction).name
     col_grp["metadata"] = json_dumps(result.metadata)
     if result.percentile is not None:
         col_grp.create_dataset("percentile", data=result.percentile).attrs["doc"] = "used with median-filter like reduction"
@@ -862,6 +863,7 @@ def save_NXazint1d(filename, results,
             #entry_grp["definition"].attrs["version"] = "3.1"
 
             entry_grp["solid_angle_applied"] = result.has_solidangle_correction
+            entry_grp["solid_angle_applied"].attrs["interpretation"] = SolidAngleCorrection.parse(result.has_solidangle_correction).name
             entry_grp["polarization_applied"] = result.polarization_factor is not None
             entry_grp["normalization_applied"] = result.weighted_average
             entry_grp["monitor_applied"] = result.normalization_factor != 1.0
