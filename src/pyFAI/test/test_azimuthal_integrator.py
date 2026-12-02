@@ -47,7 +47,7 @@ import numpy
 
 from pyFAI import units
 
-from ..containers import ErrorModel
+from ..containers import ErrorModel, SolidAngleCorrection
 from ..detectors import Detector, detector_factory
 from ..integrator.azimuthal import AzimuthalIntegrator
 from ..method_registry import IntegrationMethod
@@ -1079,11 +1079,16 @@ class TestSolidAngleCorrection(unittest.TestCase):
             ai = AzimuthalIntegrator(dist=dist, poni1=0.02, poni2=0.02,
                                      wavelength=1e-10, detector=detector)
             factor = ai.pixel1 * ai.pixel2 / dist ** 2
-            kwargs = {"data": data, "npt": 100, "unit": "2th_deg", "method": ("no", "histogram", "cython")}
+            kwargs = {"data": data, "npt": 100, "unit": "2th_deg", "method": ("no", "histogram", "cython"), "error_model": "poisson"}
             off = ai.integrate1d(correctSolidAngle=0, **kwargs)
             ref = ai.integrate1d(correctSolidAngle=True, **kwargs)
             rel = ai.integrate1d(correctSolidAngle=1, **kwargs)
             absolute = ai.integrate1d(correctSolidAngle=2, **kwargs)
+            enum = ai.integrate1d(correctSolidAngle=SolidAngleCorrection.ABSOLUTE, **kwargs)
+            self.assertTrue(numpy.allclose(enum.intensity, absolute.intensity), f"enum == 2, dist={dist}")
+            self.assertTrue(numpy.allclose(ai.integrate1d(correctSolidAngle="absolute", **kwargs).intensity, absolute.intensity), f"str, dist={dist}")
+            self.assertEqual(SolidAngleCorrection.parse(True), SolidAngleCorrection.RELATIVE)
+            self.assertEqual(SolidAngleCorrection.parse(False), SolidAngleCorrection.OFF)
             self.assertTrue(numpy.allclose(ref.intensity, rel.intensity), f"relative == True, dist={dist}")
             self.assertFalse(numpy.allclose(off.intensity, rel.intensity), f"off != relative, dist={dist}")
             self.assertTrue(numpy.allclose(absolute.intensity, rel.intensity / factor, rtol=1e-4),

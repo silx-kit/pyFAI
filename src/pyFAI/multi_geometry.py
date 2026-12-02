@@ -30,7 +30,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "10/11/2026"
+__date__ = "02/12/2026"
 __status__ = "stable"
 __docformat__ = 'restructuredtext'
 
@@ -182,7 +182,7 @@ class MultiGeometry:
             if correctSolidAngle:
                 monitor *= ai.detector.pixel1 * ai.detector.pixel2 / ai.dist ** 2
             return ai.integrate1d_ng(data, npt=npt,
-                                    correctSolidAngle=correctSolidAngle,
+                                    correctSolidAngle=bool(correctSolidAngle),  # MultiGeometry always works in absolute solid angle
                                     variance=var, error_model=error_model,
                                     polarization_factor=polarization_factor,
                                     radial_range=self.radial_range,
@@ -275,7 +275,7 @@ class MultiGeometry:
                 monitor *= ai.detector.pixel1 * ai.detector.pixel2 / ai.dist ** 2
 
             return ai.integrate2d_ng(data,npt_rad=npt_rad, npt_azim=npt_azim,
-                                    correctSolidAngle=correctSolidAngle,
+                                    correctSolidAngle=bool(correctSolidAngle),  # MultiGeometry always works in absolute solid angle
                                     variance=var, error_model=error_model,
                                     polarization_factor=polarization_factor,
                                     radial_range=self.radial_range,
@@ -511,7 +511,7 @@ class MultiGeometryFiber:
                                       npt_oop=npt_oop, unit_oop=self.oop_unit, oop_range=self.oop_range,
                                       npt_ip=npt_ip, unit_ip=self.ip_unit, ip_range=self.ip_range,
                                       vertical_integration=vertical_integration,
-                                      correctSolidAngle=correctSolidAngle,
+                                      correctSolidAngle=bool(correctSolidAngle),  # MultiGeometry always works in absolute solid angle
                                       mask=mask, dummy=dummy, delta_dummy=delta_dummy,
                                       polarization_factor=polarization_factor, dark=dark, flat=flat,
                                       method=("no", "histogram", "cython"),
@@ -642,7 +642,7 @@ class MultiGeometryFiber:
             return fi.integrate2d_fiber(data,
                                         npt_ip=npt_ip, unit_ip=self.ip_unit, ip_range=self.ip_range,
                                         npt_oop=npt_oop, unit_oop=self.oop_unit, oop_range=self.oop_range,
-                                        correctSolidAngle=correctSolidAngle,
+                                        correctSolidAngle=bool(correctSolidAngle),  # MultiGeometry always works in absolute solid angle
                                         variance=var,
                                         polarization_factor=polarization_factor,
                                         method=method, safe=True,

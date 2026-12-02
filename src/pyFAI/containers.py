@@ -477,7 +477,8 @@ class IntegrateResult(_CopyableTuple):
                           **kwargs, out=self._sem)
             self.EXPR_STD(*(matching[key] for key in self.EXPR_STD.input_names),
                           **kwargs, out=self._std)
-            self.sigma[...] = self._sem
+            if self.sigma is not None:  # absent when the variance is null, e.g. median filter without error model
+                self.sigma[...] = self._sem
         return self
 
     def renormalize(self, value:float, copy=True):

@@ -29,7 +29,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "10/11/2026"
+__date__ = "02/12/2026"
 __status__ = "stable"
 __docformat__ = 'restructuredtext'
 
@@ -47,6 +47,7 @@ from ..containers import (
     Integrate1dResult,
     Integrate2dResult,
     SeparateResult,
+    SolidAngleCorrection,
 )
 from ..engines import Engine
 from ..io import save_integrate_result
@@ -103,7 +104,7 @@ class AzimuthalIntegrator(Integrator):
         :param ndarray data: 2D array from the Detector/CCD camera
         :param int npt: number of points in the output pattern
         :param str filename: output filename in 2/3 column ascii format
-        :param bool correctSolidAngle: correct for solid angle of each pixel if True
+        :param correctSolidAngle: correct for solid angle of each pixel: bool, or `SolidAngleCorrection` (OFF, RELATIVE or ABSOLUTE, the latter divides by pix1*pix2/dist²)
         :param ndarray variance: array containing the variance of the data.
         :param str error_model: When the variance is unknown, an error model can be given: "poisson" (variance = I), "azimuthal" (variance = (I-<I>)^2)
         :param radial_range: The lower and upper range of the radial unit. If not provided, range is simply (min, max). Values outside the range are ignored.
@@ -143,6 +144,7 @@ class AzimuthalIntegrator(Integrator):
         azimuth_range = self._normalize_azimuth_range(azimuth_range)
 
         mask, mask_crc, has_mask = self._normalize_mask(mask)
+        correctSolidAngle = SolidAngleCorrection.parse(correctSolidAngle)
         solidangle, solidangle_crc = self._normalize_solidangle(shape, correctSolidAngle, with_checksum=False)
         polarization, polarization_crc = self._normalize_polarization(shape, polarization_factor, with_checksum=True)
         absorption, absorption_crc = self._normalize_absorption(shape, correct_absorption, absorption)
@@ -463,6 +465,7 @@ class AzimuthalIntegrator(Integrator):
         result._set_has_flat_correction(has_flat)
         result._set_has_mask_applied(has_mask)
         result._set_polarization_factor(polarization_factor)
+        self._apply_absolute_solidangle(result, correctSolidAngle)
         result._set_normalization_factor(normalization_factor)
         result._set_method_called("integrate1d_ng")
         result._set_metadata(metadata)
@@ -493,7 +496,7 @@ class AzimuthalIntegrator(Integrator):
         :param int npt: number of points in the output pattern
         :param int npt_rad: number of points in the radial space. Too few points may lead to huge rounding errors.
         :param str filename: output filename in 2/3 column ascii format
-        :param bool correctSolidAngle: correct for solid angle of each pixel if True
+        :param correctSolidAngle: correct for solid angle of each pixel: bool, or `SolidAngleCorrection` (OFF, RELATIVE or ABSOLUTE, the latter divides by pix1*pix2/dist²)
         :param radial_range: The lower and upper range of the radial unit. If not provided, range is simply (data.min(), data.max()). Values outside the range are ignored. Optional.
         :type radial_range: Tuple(float, float)
         :param azimuth_range: The lower and upper range of the azimuthal angle in degree. If not provided, range is simply (data.min(), data.max()). Values outside the range are ignored. Optional.
@@ -709,8 +712,9 @@ class AzimuthalIntegrator(Integrator):
                 logger.warning(f"Semi-defined ranges are not supported for radial_range={radial_range}")
                 radial_range = None
 
+        correctSolidAngle = SolidAngleCorrection.parse(correctSolidAngle)
         if correctSolidAngle:
-            solidangle = self.solidAngleArray(shape, correctSolidAngle)
+            solidangle = self.solidAngleArray(shape)
         else:
             solidangle = None
 
@@ -1123,6 +1127,7 @@ class AzimuthalIntegrator(Integrator):
             result._set_sem(sem)
         result._set_radial_range(radial_range, radial_unit)
         result._set_azimuth_range(azimuth_range, azimuth_unit)
+        self._apply_absolute_solidangle(result, correctSolidAngle)
         if filename is not None:
             save_integrate_result(filename, result)
         return result
@@ -1303,7 +1308,7 @@ class AzimuthalIntegrator(Integrator):
 
         :param data: input image as numpy array
         :param npt_rad: number of radial points
-        :param bool correctSolidAngle: correct for solid angle of each pixel if True
+        :param correctSolidAngle: correct for solid angle of each pixel: bool, or `SolidAngleCorrection` (OFF, RELATIVE or ABSOLUTE, the latter divides by pix1*pix2/dist²)
         :param float polarization_factor: polarization factor between:
                 -1 (vertical)
                 +1 (horizontal).
@@ -1400,8 +1405,9 @@ class AzimuthalIntegrator(Integrator):
         else:
             has_flat = "provided"
 
+        correctSolidAngle = SolidAngleCorrection.parse(correctSolidAngle)
         if correctSolidAngle:
-            solidangle = self.solidAngleArray(data.shape, correctSolidAngle)
+            solidangle = self.solidAngleArray(data.shape)
         else:
             solidangle = None
 
@@ -1580,6 +1586,7 @@ class AzimuthalIntegrator(Integrator):
         result._set_sum_variance(intpl.variance)
         result._set_count(intpl.count)
         result._set_polarization_factor(polarization_factor)
+        self._apply_absolute_solidangle(result, correctSolidAngle)
         result._set_normalization_factor(normalization_factor)
         result._set_error_model(error_model)
         result._set_radial_range(radial_range, unit)
@@ -1602,7 +1609,7 @@ class AzimuthalIntegrator(Integrator):
         :param data: input image as numpy array
         :param npt_rad: number of radial points (alias: npt)
         :param npt_azim: number of azimuthal points
-        :param bool correctSolidAngle: correct for solid angle of each pixel when set
+        :param correctSolidAngle: correct for solid angle of each pixel: bool, or `SolidAngleCorrection` (OFF, RELATIVE or ABSOLUTE)
         :param float polarization_factor: polarization factor between -1 (vertical)
                 and +1 (horizontal).
 
@@ -1785,7 +1792,7 @@ class AzimuthalIntegrator(Integrator):
 
         :param data: input image as numpy array
         :param npt_rad: number of radial points
-        :param bool correctSolidAngle: correct for solid angle of each pixel if True
+        :param correctSolidAngle: correct for solid angle of each pixel: bool, or `SolidAngleCorrection` (OFF, RELATIVE or ABSOLUTE, the latter divides by pix1*pix2/dist²)
         :param float polarization_factor: polarization factor between:
                 -1 (vertical)
                 +1 (horizontal).
@@ -1893,8 +1900,9 @@ class AzimuthalIntegrator(Integrator):
         else:
             has_flat = "provided"
 
+        correctSolidAngle = SolidAngleCorrection.parse(correctSolidAngle)
         if correctSolidAngle:
-            solidangle = self.solidAngleArray(data.shape, correctSolidAngle)
+            solidangle = self.solidAngleArray(data.shape)
         else:
             solidangle = None
 
@@ -2067,6 +2075,7 @@ class AzimuthalIntegrator(Integrator):
         result._set_sum_variance(intpl.variance)
         result._set_count(intpl.count)
         result._set_polarization_factor(polarization_factor)
+        self._apply_absolute_solidangle(result, correctSolidAngle)
         result._set_normalization_factor(normalization_factor)
         result._set_error_model(error_model)
         result._set_radial_range(radial_range, unit)
