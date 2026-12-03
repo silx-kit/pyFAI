@@ -31,7 +31,7 @@ __author__ = "Valentin Valls"
 __contact__ = "valentin.valls@esrf.fr"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "10/11/2026"
+__date__ = "03/12/2026"
 
 import logging
 import unittest
@@ -40,6 +40,7 @@ from silx.gui import qt
 
 from ..utils.testutils import TestCaseQt
 
+from pyFAI.containers import SolidAngleCorrection
 from pyFAI.io import integration_config
 from pyFAI.test.utilstest import UtilsTest
 
@@ -88,6 +89,25 @@ class TestIntegrationDialog(TestCaseQt):
             widget.setConfig({"correct_absorption": value})
             self.assertEqual(widget.do_absorption.checkState(), state)
             self.assertIs(widget.getConfig()["correct_absorption"], value)
+
+    def test_config_solid_angle(self):
+        "#3005: tristate checkbox: unchecked=off, partially checked=relative (default), checked=absolute"
+        states = {"OFF": qt.Qt.CheckState.Unchecked,
+                  "RELATIVE": qt.Qt.CheckState.PartiallyChecked,
+                  "ABSOLUTE": qt.Qt.CheckState.Checked}
+        widget = WorkerConfigurator()
+        self.assertTrue(widget.do_solid_angle.isTristate())
+        self.assertEqual(widget.do_solid_angle.checkState(), states["RELATIVE"], "relative by default")
+        # (value in the configuration, state of the box, value written back)
+        for value, name, expected in ((True, "RELATIVE", True), (False, "OFF", False),
+                                       ("ABSOLUTE", "ABSOLUTE", "ABSOLUTE"), (2, "ABSOLUTE", "ABSOLUTE"),
+                                       ("relative", "RELATIVE", True)):
+            widget.setConfig({"correct_solid_angle": value})
+            self.assertEqual(widget.do_solid_angle.checkState(), states[name], f"box for {value!r}")
+            self.assertEqual(widget.getConfig()["correct_solid_angle"], expected, f"config for {value!r}")
+        for name, state in states.items():  # the user clicks
+            widget.do_solid_angle.setCheckState(state)
+            self.assertIs(widget.getWorkerConfig().correct_solid_angle, SolidAngleCorrection[name], name)
 
     def test_absorption_both_tabs(self):
         "#2953: the absorption correction is available for azimuthal and fiber integration"

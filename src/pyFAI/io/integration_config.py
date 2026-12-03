@@ -67,7 +67,7 @@ All those data-classes are serializable to JSON.
 __author__ = "Jérôme Kieffer"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "10/11/2026"
+__date__ = "03/12/2026"
 __docformat__ = 'restructuredtext'
 __all__ = ["WorkerConfig", "WorkerFiberConfig", "asdict", "fields"]
 
@@ -81,7 +81,7 @@ from typing import ClassVar
 import numpy
 
 from .. import detectors, method_registry
-from ..containers import ErrorModel, PolarizationDescription, asdict, dataclass, fields
+from ..containers import ErrorModel, PolarizationDescription, SolidAngleCorrection, asdict, dataclass, fields
 from ..integrator import load_engines as load_integrators
 from ..units import Unit, UnitFiber, get_unit_fiber
 from ..utils import decorators
@@ -445,7 +445,7 @@ class WorkerConfig:
     normalization_factor: float = 1.0
     val_dummy: float = None
     delta_dummy: float = None
-    correct_solid_angle: bool = True
+    correct_solid_angle: SolidAngleCorrection | bool | None = True  # bool for historical reasons: True is RELATIVE
     correct_absorption: bool | None = None
     dark_current: str | list = None
     flat_field: str | list = None
@@ -511,13 +511,16 @@ class WorkerConfig:
         """Like asdict, but with some more features:
         * Handle ponifile & Unit dedicated classes
         * Handle namedtuple like Polarization
-        * Handle Enums like ErrorModel
+        * Handle Enums like ErrorModel and SolidAngleCorrection (written as bool, except ABSOLUTE)
         """
         dico = {}
         for field in fields(self):
             key = field.name
             value = getattr(self, key)
-            if key == "method" and value is not None:
+            if key == "correct_solid_angle" and isinstance(value, SolidAngleCorrection):
+                # OFF and RELATIVE stay booleans, as in older files (and readable by older versions)
+                dico[key] = value.name if value == SolidAngleCorrection.ABSOLUTE else bool(value)
+            elif key == "method" and value is not None:
                 # `dim` and `target` live in `nbpt_azim` and `opencl_device`
                 dico[key] = (value.split, value.algo, value.impl)
             elif key in self.ENFORCED:
@@ -775,7 +778,7 @@ class WorkerConfig:
 
     @do_solid_angle.setter
     def do_solid_angle(self, value):
-        self.correct_solid_angle = None if value is None else bool(value)
+        self.correct_solid_angle = None if value is None else SolidAngleCorrection.parse(value)
 
     # Dict-like API, for (partial) compatibility
     @decorators.deprecated(reason="WorkerConfig now dataclass, no more a dict", replacement=None, since_version="2025.01")

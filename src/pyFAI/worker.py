@@ -44,7 +44,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "10/11/2026"
+__date__ = "03/12/2026"
 __status__ = "development"
 
 import json
@@ -55,7 +55,7 @@ import threading
 import numpy
 
 from . import average, method_registry, units
-from .containers import ErrorModel
+from .containers import ErrorModel, SolidAngleCorrection
 from .distortion import Distortion
 from .engines.preproc import preproc as preproc_numpy
 from .integrator.azimuthal import AzimuthalIntegrator
@@ -518,7 +518,7 @@ class Worker:
         self.polarization_factor = config.polarization_factor
         self.azimuth_range = config.azimuth_range
         self.radial_range = config.radial_range
-        self.correct_solid_angle = True if config.correct_solid_angle is None else bool(config.correct_solid_angle)
+        self.correct_solid_angle = SolidAngleCorrection.RELATIVE if config.correct_solid_angle is None else SolidAngleCorrection.parse(config.correct_solid_angle)
         self.correct_absorption = None if config.correct_absorption is None else bool(config.correct_absorption)
         self.dummy = config.val_dummy
         self.delta_dummy = config.delta_dummy
@@ -948,7 +948,7 @@ class WorkerFiber(Worker):
         self.error_model = ErrorModel.parse(config.error_model)
         self.polarization_factor = config.polarization_factor
 
-        self.correct_solid_angle = True if config.correct_solid_angle is None else bool(config.correct_solid_angle)
+        self.correct_solid_angle = SolidAngleCorrection.RELATIVE if config.correct_solid_angle is None else SolidAngleCorrection.parse(config.correct_solid_angle)
         self.correct_absorption = None if config.correct_absorption is None else bool(config.correct_absorption)
         self.dummy = config.val_dummy
         self.delta_dummy = config.delta_dummy

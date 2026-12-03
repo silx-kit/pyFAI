@@ -323,12 +323,15 @@
       <item row="5" column="0">
        <widget class="QCheckBox" name="do_solid_angle">
         <property name="toolTip">
-         <string>Correct solid angle effects</string>
+         <string>Correct solid angle effects.
+Partially checked (default): relative correction, the solid angle of the PONI is 1.
+Checked: absolute correction, scaled by pix1*pix2/dist², to compare setups with different distances.
+Unchecked: no correction.</string>
         </property>
         <property name="text">
          <string>Solid angle corrections</string>
         </property>
-        <property name="checked">
+        <property name="tristate">
          <bool>true</bool>
         </property>
        </widget>
