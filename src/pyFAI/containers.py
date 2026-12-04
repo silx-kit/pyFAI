@@ -208,6 +208,9 @@ class ImmutableDict(collections.abc.Mapping):
     def __iter__(self):
         yield from self.__named_tuple._fields
 
+    def __contains__(self, key):
+        return key in self.__named_tuple._fields
+
 
 _SAC_WARNED = set()  # deprecated SolidAngleCorrection already reported: warn only once
 
@@ -859,26 +862,32 @@ class IntegrateResult(_CopyableTuple):
         """Set the value for masked/invalid/empty bins"""
         self._dummy = value
 
-    def _post_integrate_log(self):
+    def linearize_radial(self):
         """Re-linearize the radial dimension of the result
 
-        :return: IntegrateResult with the same date but a linearized radial dimension
+        The unit must provide `linear_unit` and `linearize_formula` in its `extra_parameters`
+        (logarithmic and arcsinh units). The formula is also applied to the radial range.
 
-        TODO: check the ranges are propagated accordingly !
+        :return: IntegrateResult with the same data but a linearized radial dimension
         """
         log_unit = self.unit
-        if "linear_unit" not in log_unit.extra_parameters:
+        extra = log_unit.extra_parameters
+        if "linear_unit" not in extra or "linearize_formula" not in extra:
             raise RuntimeError("Cannot linearize the result, the unit is not a logarithmic unit")
 
-        lin_unit = log_unit.extra_parameters["linear_unit"]
-        ldict = {"radial": self.radial}
-        ldict.update(log_unit.extra_parameters)
-        radial_linear = numexpr.evaluate(log_unit.extra_parameters.get("linearize_formula"),
-                                        local_dict=ldict)
+        def linearize(values):
+            ldict = {"radial": numpy.asarray(values, dtype=numpy.float64)}
+            ldict.update(extra)
+            return numexpr.evaluate(extra["linearize_formula"], local_dict=ldict)
+
         result = deepcopy(self)
-        result.radial[...] = radial_linear
-        result._set_unit(lin_unit)
+        result.radial[...] = linearize(self.radial)
+        if self._radial_range is not None:
+            result._radial_range = tuple(float(i) for i in linearize(self._radial_range))
+        result._set_unit(extra["linear_unit"])
         return result
+
+    _post_integrate_log = linearize_radial
 
     @property
     def radial_range(self):
