@@ -43,6 +43,10 @@ jobs:
       PYTHONUTF8: "1"       # Windows: avoid UnicodeEncodeError on redirected stdout
       WITH_QT_TEST: "False" # skip GUI tests
       WITH_GL_TEST: "False" # disable tests using OpenGL
+      # No libHDF5 on the runners: never build h5py from source, use wheels only
+      # (env variables apply to every pip call, incl. ci/install_pyopencl.sh)
+      PIP_ONLY_BINARY: "h5py"
+      PIP_PREFER_BINARY: "1"
 
     steps:
     - uses: actions/checkout@v4
