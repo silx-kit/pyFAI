@@ -38,6 +38,9 @@ jobs:
           - name: linux-amd64
             os: ubuntu-latest
             python-version: "3.15"
+            # h5py (and others) have no wheel for 3.15 yet: may fail without invalidating the rest
+            experimental: true
+    continue-on-error: ${{ matrix.experimental == true }}
     defaults:
       run:
         shell: ${{ matrix.shell || 'bash' }}

@@ -213,7 +213,7 @@ Github workflows
 
 `Github workflows provides continuous integration <https://github.com/silx-kit/pyFAI/actions>`_,
 with one Python version per platform: 3.11 on Linux amd64, 3.12 on Windows amd64, 3.13 on Linux arm64,
-3.14 on macOS arm64 and 3.15 on Linux amd64.
+3.14 on macOS arm64 and 3.15 on Linux amd64 (allowed to fail until all dependencies provide wheels for it).
 Windows builds have OpenMP disabled.
 It is also used to build the wheels for the release.
 
