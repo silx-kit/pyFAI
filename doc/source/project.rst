@@ -205,21 +205,17 @@ You have to accept non-signed packages because they are automatically built.
 In addition some "cloud-based" tools are used to ensure a larger coverage of operating systems/environment.
 They rely on a `"local wheelhouse" <http://www.silx.org/pub/wheelhouse/>`_.
 
-Those wheels are optimized for github-actions, AppVeyor and ReadTheDocs, using them is not recommended as your Python configuration may differ
+Those wheels are optimized for github-actions and ReadTheDocs, using them is not recommended as your Python configuration may differ
 (and those libraries could even crash your system).
 
-Linux
-.....
+Github workflows
+................
 
-`Github workflows provides continuous integration on Linux <https://github.com/silx-kit/pyFAI/actions>`_,
-64 bits computer with Python 3.10 to 3.14 and is also used to build the wheels for the release.
-
-AppVeyor
-........
-
-`AppVeyor provides continuous integration on Windows <https://ci.appveyor.com/project/ESRF/pyfai>`_, 64 bits computer with Python 3.10 to 3.14.
-Successful builds provide installers for pyFAI as *wheels* and *msi*, they are anonymously available as *artifacts*.
-Due to the limitation of AppVeyor's build system, those installers have OpenMP disabled.
+`Github workflows provides continuous integration <https://github.com/silx-kit/pyFAI/actions>`_,
+with one Python version per platform: 3.11 on Linux amd64, 3.12 on Windows amd64, 3.13 on Linux arm64,
+3.14 on macOS arm64 and 3.15 (pre-release, allowed to fail) on Linux amd64.
+Windows builds have OpenMP disabled.
+It is also used to build the wheels for the release.
 
 List of contributors in code
 ----------------------------
