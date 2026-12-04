@@ -28,8 +28,6 @@
 """tests for Jon's geometry changes
 """
 import logging
-import platform
-import sys
 import unittest
 
 import numpy
@@ -193,8 +191,7 @@ class TestCSR(utilstest.ParametricTestCase):
         for key in Integrate2dtpl._fields:
             self.assertEqual(res_csr.__getattribute__(key).shape, res_scipy.__getattribute__(key).shape, f"shape matches for {key}")
 
-    @unittest.skipIf(UtilsTest.TEST_IS32_BIT or (any(platform.win32_ver()) and sys.version_info[:2] == (3, 9)),
-                                                 "test unreliable on 32bits processor / Windows+Python3.9")
+    @unittest.skipIf(UtilsTest.TEST_IS32_BIT, "test unreliable on 32bits processor")
     def test_2d_nosplit(self):
         self.ai.reset()
         result_histo = self.ai.integrate2d(self.data, self.N, unit="2th_deg", method=("no", "histogram", "cython"))
