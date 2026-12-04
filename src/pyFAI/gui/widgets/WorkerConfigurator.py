@@ -32,7 +32,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "03/12/2026"
+__date__ = "04/12/2026"
 __status__ = "production"
 
 from typing import ClassVar
@@ -317,7 +317,7 @@ class WorkerConfigurator(qt.QWidget):
         """Set the tristate checkbox from a SolidAngleCorrection, or what `SolidAngleCorrection.parse` accepts"""
         state = {SolidAngleCorrection.OFF: qt.Qt.CheckState.Unchecked,
                  SolidAngleCorrection.RELATIVE: qt.Qt.CheckState.PartiallyChecked,
-                 SolidAngleCorrection.ABSOLUTE: qt.Qt.CheckState.Checked}[SolidAngleCorrection.parse(value)]
+                 SolidAngleCorrection.ABSOLUTE: qt.Qt.CheckState.Checked}.get(SolidAngleCorrection.parse(value), qt.Qt.CheckState.PartiallyChecked)  # historical powers of cos are shown as relative
         self.do_solid_angle.setCheckState(state)
 
     def __getCorrectAbsorption(self) -> bool | None:

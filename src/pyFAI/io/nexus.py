@@ -30,7 +30,7 @@ __author__ = "Jerome Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "02/12/2026"
+__date__ = "04/12/2026"
 __status__ = "production"
 __docformat__ = 'restructuredtext'
 
@@ -502,10 +502,10 @@ def load_nexus(filename):
 
         result._set_compute_engine(autodecode(cfg_grp["compute_engine"][()]))
         sac_ds = cfg_grp["has_solidangle_correction"]
-        # files written before #3005 have no `interpretation`, only the boolean
+        # files written before #3005 have no `interpretation`, only the boolean (True is RELATIVE, not the integer 1)
         result._set_has_solidangle_correction(SolidAngleCorrection.parse(autodecode(sac_ds.attrs["interpretation"])
                                                                          if "interpretation" in sac_ds.attrs
-                                                                         else int(sac_ds[()])))
+                                                                         else sac_ds[()]))
         if "integration_method" in cfg_grp:
             result._set_method(IntegrationMethod.select_method(**json.loads(cfg_grp["integration_method"][()]))[0])
         result._set_has_dark_correction(cfg_grp["has_dark_correction"][()])

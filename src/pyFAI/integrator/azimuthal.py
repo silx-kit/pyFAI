@@ -29,7 +29,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "02/12/2026"
+__date__ = "04/12/2026"
 __status__ = "stable"
 __docformat__ = 'restructuredtext'
 
@@ -714,7 +714,7 @@ class AzimuthalIntegrator(Integrator):
 
         correctSolidAngle = SolidAngleCorrection.parse(correctSolidAngle)
         if correctSolidAngle:
-            solidangle = self.solidAngleArray(shape)
+            solidangle = self.solidAngleArray(shape, correctSolidAngle.order)
         else:
             solidangle = None
 
@@ -1407,7 +1407,7 @@ class AzimuthalIntegrator(Integrator):
 
         correctSolidAngle = SolidAngleCorrection.parse(correctSolidAngle)
         if correctSolidAngle:
-            solidangle = self.solidAngleArray(data.shape)
+            solidangle = self.solidAngleArray(data.shape, correctSolidAngle.order)
         else:
             solidangle = None
 
@@ -1902,7 +1902,7 @@ class AzimuthalIntegrator(Integrator):
 
         correctSolidAngle = SolidAngleCorrection.parse(correctSolidAngle)
         if correctSolidAngle:
-            solidangle = self.solidAngleArray(data.shape)
+            solidangle = self.solidAngleArray(data.shape, correctSolidAngle.order)
         else:
             solidangle = None
 

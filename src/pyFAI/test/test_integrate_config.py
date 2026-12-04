@@ -31,7 +31,7 @@ __author__ = "Valentin Valls"
 __contact__ = "valentin.valls@esrf.fr"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "03/12/2026"
+__date__ = "04/12/2026"
 
 import json
 import logging
@@ -224,7 +224,7 @@ class TestSolidAngle(unittest.TestCase):
         for given, written, used in ((True, True, SAC.RELATIVE), (False, False, SAC.OFF),
                                      (SAC.RELATIVE, True, SAC.RELATIVE), (SAC.OFF, False, SAC.OFF),
                                      (SAC.ABSOLUTE, "ABSOLUTE", SAC.ABSOLUTE), ("absolute", "absolute", SAC.ABSOLUTE),
-                                     (2, 2, SAC.ABSOLUTE)):
+                                     (4, 4, SAC.ABSOLUTE), (1, 1, SAC.DEPRECATED), (3, 3, SAC.RELATIVE)):
             config = integration_config.WorkerConfig(correct_solid_angle=given)
             dico = json.loads(json.dumps(config.as_dict()))
             self.assertEqual(dico["correct_solid_angle"], written, f"written {given!r}")
@@ -234,7 +234,7 @@ class TestSolidAngle(unittest.TestCase):
     def test_do_solid_angle(self):
         "the historical alias also accepts the enum"
         config = integration_config.WorkerConfig()
-        config.do_solid_angle = 2
+        config.do_solid_angle = 4
         self.assertIs(config.correct_solid_angle, SolidAngleCorrection.ABSOLUTE)
         config.do_solid_angle = False
         self.assertIs(config.correct_solid_angle, SolidAngleCorrection.OFF)

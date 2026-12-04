@@ -29,7 +29,7 @@ __authors__ = ["Valentin Valls", "Jérôme Kieffer"]
 __contact__ = "valentin.valls@esrf.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "02/12/2026"
+__date__ = "04/12/2026"
 __status__ = "development"
 
 import collections
@@ -209,35 +209,58 @@ class ImmutableDict(collections.abc.Mapping):
         yield from self.__named_tuple._fields
 
 
+_SAC_WARNED = set()  # deprecated SolidAngleCorrection already reported: warn only once
+
+
 class SolidAngleCorrection(IntEnum):
     """Kind of solid-angle correction applied by the integrators (`correctSolidAngle`)
 
+    Historically, `correctSolidAngle` was a boolean or the power of cos(incidence), hence the values:
+
     * OFF: no correction
-    * RELATIVE: cos(incidence)³, the solid angle of the PONI is 1 (historical behavior of `True`)
+    * DEPRECATED: cos(incidence)¹, a historical mistake, kept for backward compatibility
+    * UNUSED: cos(incidence)², kept for backward compatibility
+    * RELATIVE: cos(incidence)³, the solid angle of the PONI is 1 (behavior of `True`)
     * ABSOLUTE: RELATIVE multiplied by pix1*pix2/dist², to compare setups with different distances
     """
     OFF = 0
-    RELATIVE = 1
-    ABSOLUTE = 2
+    DEPRECATED = 1
+    UNUSED = 2
+    RELATIVE = 3
+    ABSOLUTE = 4
+
+    @property
+    def order(self) -> int:
+        """Power of cos(incidence) used by the engines: ABSOLUTE is RELATIVE, scaled after integration"""
+        return min(self.value, 3)
 
     @classmethod
     def parse(cls, value):
         """Convert None/bool/int/str (case-insensitive name, or its start) into a SolidAngleCorrection
 
         :param value: None, bool, int, str or SolidAngleCorrection
-        :return: SolidAngleCorrection (None and False give OFF, True gives RELATIVE)
+        :return: SolidAngleCorrection (None and False give OFF, True gives RELATIVE, integers are the historical power of cos)
         """
         if value is None:
             return cls.OFF
         if isinstance(value, cls):
-            return value
-        if isinstance(value, str):
+            res = value
+        elif isinstance(value, (bool, numpy.bool_)):
+            res = cls.RELATIVE if value else cls.OFF
+        elif isinstance(value, str):
             name = value.strip().upper()
             for k, v in cls.__members__.items():
                 if name and k.startswith(name):
-                    return v
-            raise ValueError(f"Unknown solid-angle correction '{value}', expected one of {list(cls.__members__)}")
-        return cls(int(value))
+                    res = v
+                    break
+            else:
+                raise ValueError(f"Unknown solid-angle correction '{value}', expected one of {list(cls.__members__)}")
+        else:
+            res = cls(int(value))
+        if res in (cls.DEPRECATED, cls.UNUSED) and res not in _SAC_WARNED:
+            _SAC_WARNED.add(res)
+            logger.warning("Solid-angle correction %s is deprecated, use RELATIVE (cos³) or ABSOLUTE", res.name)
+        return res
 
 
 class ErrorModel(IntEnum):

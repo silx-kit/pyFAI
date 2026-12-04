@@ -31,7 +31,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jérôme.Kieffer@esrf.fr"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "02/12/2026"
+__date__ = "04/12/2026"
 
 import copy
 import logging
@@ -746,8 +746,13 @@ class TestSolidAngleCorrection(unittest.TestCase):
 
     def test_values(self):
         SAC = containers.SolidAngleCorrection
-        self.assertEqual((SAC.OFF, SAC.RELATIVE, SAC.ABSOLUTE), (0, 1, 2))
-        self.assertEqual([i.name for i in SAC], ["OFF", "RELATIVE", "ABSOLUTE"])
+        self.assertEqual((SAC.OFF, SAC.DEPRECATED, SAC.UNUSED, SAC.RELATIVE, SAC.ABSOLUTE), (0, 1, 2, 3, 4))
+        self.assertEqual([i.name for i in SAC], ["OFF", "DEPRECATED", "UNUSED", "RELATIVE", "ABSOLUTE"])
+
+    def test_order(self):
+        "power of cos(incidence) given to the engines, ABSOLUTE is RELATIVE scaled afterwards"
+        SAC = containers.SolidAngleCorrection
+        self.assertEqual([i.order for i in SAC], [0, 1, 2, 3, 3])
 
     def test_parse_enum(self):
         SAC = containers.SolidAngleCorrection
@@ -765,8 +770,11 @@ class TestSolidAngleCorrection(unittest.TestCase):
         SAC = containers.SolidAngleCorrection
         for value, member in enumerate(SAC):
             self.assertIs(SAC.parse(value), member)
-        self.assertIs(SAC.parse(numpy.int64(2)), SAC.ABSOLUTE)
-        for value in (-1, 3):
+        self.assertIs(SAC.parse(numpy.int64(4)), SAC.ABSOLUTE)
+        self.assertIs(SAC.parse(numpy.bool_(True)), SAC.RELATIVE)
+        self.assertIs(SAC.parse(3), SAC.RELATIVE)
+        self.assertIs(SAC.parse(1), SAC.DEPRECATED)  # the integer 1 is cos¹, only True is RELATIVE
+        for value in (-1, 5):
             with self.assertRaises(ValueError):
                 SAC.parse(value)
 

@@ -67,7 +67,7 @@ All those data-classes are serializable to JSON.
 __author__ = "Jérôme Kieffer"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "03/12/2026"
+__date__ = "04/12/2026"
 __docformat__ = 'restructuredtext'
 __all__ = ["WorkerConfig", "WorkerFiberConfig", "asdict", "fields"]
 
@@ -511,7 +511,7 @@ class WorkerConfig:
         """Like asdict, but with some more features:
         * Handle ponifile & Unit dedicated classes
         * Handle namedtuple like Polarization
-        * Handle Enums like ErrorModel and SolidAngleCorrection (written as bool, except ABSOLUTE)
+        * Handle Enums like ErrorModel and SolidAngleCorrection (written as bool, except ABSOLUTE and the historical powers of cos)
         """
         dico = {}
         for field in fields(self):
@@ -519,7 +519,12 @@ class WorkerConfig:
             value = getattr(self, key)
             if key == "correct_solid_angle" and isinstance(value, SolidAngleCorrection):
                 # OFF and RELATIVE stay booleans, as in older files (and readable by older versions)
-                dico[key] = value.name if value == SolidAngleCorrection.ABSOLUTE else bool(value)
+                if value == SolidAngleCorrection.ABSOLUTE:
+                    dico[key] = value.name
+                elif value in (SolidAngleCorrection.DEPRECATED, SolidAngleCorrection.UNUSED):
+                    dico[key] = int(value)  # historical power of cos
+                else:
+                    dico[key] = bool(value)
             elif key == "method" and value is not None:
                 # `dim` and `target` live in `nbpt_azim` and `opencl_device`
                 dico[key] = (value.split, value.algo, value.impl)

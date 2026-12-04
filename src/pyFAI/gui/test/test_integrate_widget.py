@@ -31,7 +31,7 @@ __author__ = "Valentin Valls"
 __contact__ = "valentin.valls@esrf.fr"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "03/12/2026"
+__date__ = "04/12/2026"
 
 import logging
 import unittest
@@ -100,7 +100,7 @@ class TestIntegrationDialog(TestCaseQt):
         self.assertEqual(widget.do_solid_angle.checkState(), states["RELATIVE"], "relative by default")
         # (value in the configuration, state of the box, value written back)
         for value, name, expected in ((True, "RELATIVE", True), (False, "OFF", False),
-                                       ("ABSOLUTE", "ABSOLUTE", "ABSOLUTE"), (2, "ABSOLUTE", "ABSOLUTE"),
+                                       ("ABSOLUTE", "ABSOLUTE", "ABSOLUTE"), (4, "ABSOLUTE", "ABSOLUTE"), (3, "RELATIVE", True),
                                        ("relative", "RELATIVE", True)):
             widget.setConfig({"correct_solid_angle": value})
             self.assertEqual(widget.do_solid_angle.checkState(), states[name], f"box for {value!r}")
