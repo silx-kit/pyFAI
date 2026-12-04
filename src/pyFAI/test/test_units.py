@@ -114,6 +114,27 @@ class TestUnits(unittest.TestCase):
                               capture_output=True, text=True, timeout=600)
         self.assertEqual(proc.returncode, 0, msg=f"#3003: return code {proc.returncode}\n{proc.stderr[-2000:]}")
 
+    def test_linearize_units(self):
+        """#3010: non-linear radial units expose the metadata needed to re-linearize them"""
+        import numexpr
+        from ..geometry import Geometry
+        from ..detectors import Detector
+        geo = Geometry(dist=0.1, wavelength=1e-10,
+                       detector=Detector(1e-4, 1e-4, max_shape=(30, 30)))
+        for name in ('log10(q.m)_None', 'log(q.nm)_None', 'log(1+q.nm)_None', 'log(1+q.A)_None',
+                     'arcsinh(q.nm)_None', 'arcsinh(q.A)_None'):
+            with self.subTest(unit=name):
+                unit = units.to_unit(name)
+                extra = dict(unit.extra_parameters)
+                self.assertIn("linear_unit", extra, f"{name} exposes its linear unit")
+                self.assertIn("linearize_formula", extra, f"{name} exposes its linearization formula")
+                lin_unit = units.to_unit(extra["linear_unit"])
+                ldict = {"radial": geo.center_array(unit=unit)}
+                ldict.update(extra)
+                linear = numexpr.evaluate(extra["linearize_formula"], local_dict=ldict)
+                ref = geo.center_array(unit=lin_unit)
+                self.assertTrue(numpy.allclose(linear, ref, rtol=1e-6), f"{name} re-linearizes to {lin_unit}")
+
 
 def suite():
     loader = unittest.defaultTestLoader.loadTestsFromTestCase

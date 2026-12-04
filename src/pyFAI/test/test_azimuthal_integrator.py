@@ -694,13 +694,18 @@ class TestSaxs(unittest.TestCase):
     def test_log_space(self):
         ai = AzimuthalIntegrator(detector="Imxpad S10", wavelength=1e-10)
         pre_integrate = ai._pre_integrate1d_log(10)
+        q = ai.array_from_unit(unit="q_nm^-1")
+        q_min, q_max = float(q.min()), float(q.max())
         self.assertEqual(pre_integrate["npt"], 23, "23 bins for 10 points per decade in log space")
         ir = ai.integrate1d(numpy.random.poisson(10, size=ai.detector.shape), **pre_integrate)
         self.assertGreaterEqual(ir.radial.min(),0)
         self.assertLessEqual(ir.radial.max(), pre_integrate["radial_range"][1], "max is not too large")
 
-        res = ir._post_integrate_log()
+        res = ir.linearize_radial()
         self.assertEqual(res.unit, units.to_unit("q_nm^-1"), "unit is q_nm^-1")
+        if ir.radial_range is not None:
+            self.assertTrue(numpy.allclose(res.radial_range, (q_min, q_max)),
+                            "range is linearized")
         self.assertEqual(len(res.radial), pre_integrate["npt"], "correct number of points")
 
 

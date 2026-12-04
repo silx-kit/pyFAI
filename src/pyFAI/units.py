@@ -36,7 +36,7 @@ __authors__ = ["Picca Frédéric-Emmanuel", "Jérôme Kieffer", "Edgar Gutierrez
 __contact__ = "picca@synchrotron-soleil.fr"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "24/11/2026"
+__date__ = "04/12/2026"
 __status__ = "production"
 __docformat__ = "restructuredtext"
 
@@ -1250,6 +1250,8 @@ register_radial_unit(
     short_name="log10(q.m)",
     unit_symbol="?",
     positive=False,
+    extra_parameters={"linear_unit": RADIAL_UNITS["q_nm^-1"],
+                      "linearize_formula": "1e-9 * 10**radial"},
 )
 
 register_radial_unit(
@@ -1261,6 +1263,8 @@ register_radial_unit(
     short_name="log(q.nm)",
     unit_symbol="?",
     positive=False,
+    extra_parameters={"linear_unit": RADIAL_UNITS["q_nm^-1"],
+                      "linearize_formula": "exp(radial)"},
 )
 
 register_radial_unit(
@@ -1272,6 +1276,8 @@ register_radial_unit(
     short_name="log(1+q.nm)",
     unit_symbol="?",
     positive=True,
+    extra_parameters={"linear_unit": RADIAL_UNITS["q_nm^-1"],
+                      "linearize_formula": "expm1(radial)"},
 )
 
 register_radial_unit(
@@ -1283,6 +1289,8 @@ register_radial_unit(
     short_name=r"log(1+q.\AA)",
     unit_symbol="?",
     positive=True,
+    extra_parameters={"linear_unit": RADIAL_UNITS["q_A^-1"],
+                      "linearize_formula": "expm1(radial)"},
 )
 
 register_radial_unit(
@@ -1294,6 +1302,8 @@ register_radial_unit(
     short_name="arcsinh(q.nm)",
     unit_symbol="?",
     positive=True,
+    extra_parameters={"linear_unit": RADIAL_UNITS["q_nm^-1"],
+                      "linearize_formula": "sinh(radial)"},
 )
 
 register_radial_unit(
@@ -1305,6 +1315,8 @@ register_radial_unit(
     short_name=r"arcsinh(q.\AA)",
     unit_symbol="?",
     positive=True,
+    extra_parameters={"linear_unit": RADIAL_UNITS["q_A^-1"],
+                      "linearize_formula": "sinh(radial)"},
 )
 
 register_radial_unit(
