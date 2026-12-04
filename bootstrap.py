@@ -46,17 +46,14 @@ def build_project(name, root_dir):
     :return: The path to the directory were build was performed
     """
     extra = []
-    setup_extra = []
     libdir = "lib"
     if sys.platform == "win32":
         libdir = "Lib"
-        # Force MSVC: otherwise link.exe from Git's /usr/bin may shadow the MSVC linker
-        setup_extra.append("--vsenv")
 
     build_dir = f"build_py{sys.version_info[0]}{sys.version_info[1]}"
     build = os.path.join(root_dir, build_dir)
     if not(os.path.isdir(build) and os.path.isdir(os.path.join(build, name))):
-        p = subprocess.Popen(["meson", "setup", build_dir] + setup_extra,
+        p = subprocess.Popen(["meson", "setup", build_dir],
                          shell=False, cwd=root_dir, env=os.environ)
         p.wait()
     p = subprocess.Popen(["meson", "configure", "--prefix", "/"] + extra,

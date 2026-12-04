@@ -22,11 +22,13 @@ jobs:
           - name: linux-amd64
             os: ubuntu-latest
             python-version: "3.11"
+            lint: true # platform independent: once is enough
           - name: windows-amd64
             os: windows-latest
             python-version: "3.12"
-            # --vsenv: force MSVC, Git's link.exe would shadow the MSVC linker in bash
-            build-args: "-C setup-args=-Duse_openmp=disabled -C setup-args=--vsenv"
+            # not bash: Git's link.exe (in /usr/bin) would shadow the MSVC linker
+            shell: pwsh
+            build-args: "-C setup-args=-Duse_openmp=disabled"
           - name: linux-arm64
             os: ubuntu-24.04-arm
             python-version: "3.13"
@@ -38,7 +40,7 @@ jobs:
             python-version: "3.15"
     defaults:
       run:
-        shell: bash
+        shell: ${{ matrix.shell || 'bash' }}
     env:
       PYTHONUTF8: "1"       # Windows: avoid UnicodeEncodeError on redirected stdout
       WITH_QT_TEST: "False" # skip GUI tests
@@ -70,6 +72,7 @@ jobs:
     - name: Build package
       run: python -m build ${{ matrix.build-args }}
     - name: Lint with flake8
+      if: matrix.lint
       run: |
         # stop the build if there are Python syntax errors or undefined names
         flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics --exclude=sandbox,third_party,plugins,doc,build
