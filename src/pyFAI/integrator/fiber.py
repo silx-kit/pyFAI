@@ -29,7 +29,7 @@ __author__ = "Edgar Gutiérrez Fernández "
 __contact__ = "edgar.gutierrez-fernandez@esr.fr"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "10/11/2026"
+__date__ = "02/12/2026"
 __status__ = "stable"
 __docformat__ = 'restructuredtext'
 
@@ -224,7 +224,7 @@ class FiberIntegrator(AzimuthalIntegrator):
         :param tilt_angle: tilting of the sample orthogonal to the beam direction (analog to rot3): in radians
         :param int sample_orientation: 1-8, orientation of the fiber axis according to EXIF orientation values (see def sample_orientation)
         :param str filename: output filename in 2/3 column ascii format
-        :param bool correctSolidAngle: correct for solid angle of each pixel if True
+        :param correctSolidAngle: correct for solid angle of each pixel: bool, or `SolidAngleCorrection` (OFF, RELATIVE or ABSOLUTE, the latter divides by pix1*pix2/dist²)
         :param ndarray mask: array (same size as image) with 1 for masked pixels, and 0 for valid pixels
         :param float dummy: value for dead/masked pixels
         :param float delta_dummy: precision for dummy value
@@ -388,7 +388,7 @@ class FiberIntegrator(AzimuthalIntegrator):
         :param tilt_angle: tilting of the sample orthogonal to the beam direction (analog to rot3): in radians
         :param int sample_orientation: 1-8, orientation of the fiber axis according to EXIF orientation values (see def sample_orientation)
         :param str filename: output filename in 2/3 column ascii format
-        :param bool correctSolidAngle: correct for solid angle of each pixel if True
+        :param correctSolidAngle: correct for solid angle of each pixel: bool, or `SolidAngleCorrection` (OFF, RELATIVE or ABSOLUTE, the latter divides by pix1*pix2/dist²)
         :param ndarray mask: array (same size as image) with 1 for masked pixels, and 0 for valid pixels
         :param float dummy: value for dead/masked pixels
         :param float delta_dummy: precision for dummy value

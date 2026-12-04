@@ -32,7 +32,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "20/09/2026"
+__date__ = "04/12/2026"
 
 import copy
 import gc
@@ -47,7 +47,7 @@ import numpy
 
 from pyFAI import units
 
-from ..containers import ErrorModel
+from ..containers import ErrorModel, SolidAngleCorrection
 from ..detectors import Detector, detector_factory
 from ..integrator.azimuthal import AzimuthalIntegrator
 from ..method_registry import IntegrationMethod
@@ -1064,6 +1064,42 @@ class TestRadialAzimuthalScale(unittest.TestCase):
         ## TODO next fiber units PR
         ...
 
+class TestSolidAngleCorrection(unittest.TestCase):
+    """Relative/absolute solid-angle correction, #3005"""
+
+    def test_bug_3005(self):
+        """`correctSolidAngle` accepts 0 (off), 3 (relative, same as True) and 4 (absolute).
+
+        The absolute solid angle is the relative one multiplied by pix1*pix2/dist²,
+        a constant: the intensity is the relative one divided by this factor.
+        """
+        detector = detector_factory("Pilatus100k")
+        data = UtilsTest.get_rng().random(detector.shape) + 1.0
+        for dist in (0.1, 0.2):
+            ai = AzimuthalIntegrator(dist=dist, poni1=0.02, poni2=0.02,
+                                     wavelength=1e-10, detector=detector)
+            factor = ai.pixel1 * ai.pixel2 / dist ** 2
+            kwargs = {"data": data, "npt": 100, "unit": "2th_deg", "method": ("no", "histogram", "cython"), "error_model": "poisson"}
+            off = ai.integrate1d(correctSolidAngle=0, **kwargs)
+            ref = ai.integrate1d(correctSolidAngle=True, **kwargs)
+            rel = ai.integrate1d(correctSolidAngle=3, **kwargs)
+            absolute = ai.integrate1d(correctSolidAngle=4, **kwargs)
+            enum = ai.integrate1d(correctSolidAngle=SolidAngleCorrection.ABSOLUTE, **kwargs)
+            self.assertTrue(numpy.allclose(enum.intensity, absolute.intensity), f"enum == 4, dist={dist}")
+            self.assertTrue(numpy.allclose(ai.integrate1d(correctSolidAngle="absolute", **kwargs).intensity, absolute.intensity), f"str, dist={dist}")
+            self.assertEqual(SolidAngleCorrection.parse(True), SolidAngleCorrection.RELATIVE)
+            self.assertEqual(SolidAngleCorrection.parse(False), SolidAngleCorrection.OFF)
+            for order in (1, 2):  # historical powers of cos, still honored
+                old = ai.integrate1d(correctSolidAngle=order, **kwargs)
+                self.assertTrue(numpy.allclose(old.intensity, ai.integrate1d(correctSolidAngle=SolidAngleCorrection.parse(order), **kwargs).intensity))
+                self.assertFalse(numpy.allclose(old.intensity, rel.intensity), f"cos^{order} != cos^3, dist={dist}")
+            self.assertTrue(numpy.allclose(ref.intensity, rel.intensity), f"relative == True, dist={dist}")
+            self.assertFalse(numpy.allclose(off.intensity, rel.intensity), f"off != relative, dist={dist}")
+            self.assertTrue(numpy.allclose(absolute.intensity, rel.intensity / factor, rtol=1e-4),
+                            f"absolute == relative / (pix1*pix2/dist²), dist={dist}")
+            self.assertTrue(numpy.allclose(absolute.sigma, rel.sigma / factor, rtol=1e-4),
+                            f"sigma scales like the intensity, dist={dist}")
+
 
 def suite():
     loader = unittest.defaultTestLoader.loadTestsFromTestCase
@@ -1076,6 +1112,7 @@ def suite():
     testsuite.addTest(loader(TestRange))
     testsuite.addTest(loader(TestFlexible2D))
     testsuite.addTest(loader(TestUnweighted))
+    testsuite.addTest(loader(TestSolidAngleCorrection))
     return testsuite
 
 

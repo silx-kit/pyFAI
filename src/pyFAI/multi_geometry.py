@@ -30,7 +30,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "10/11/2026"
+__date__ = "02/12/2026"
 __status__ = "stable"
 __docformat__ = 'restructuredtext'
 
@@ -44,7 +44,7 @@ from multiprocessing.pool import ThreadPool
 import numpy
 
 from . import units
-from .containers import Integrate1dResult, Integrate2dResult
+from .containers import Integrate1dResult, Integrate2dResult, SolidAngleCorrection
 from .integrator.azimuthal import AzimuthalIntegrator
 from .integrator.fiber import FiberIntegrator
 from .method_registry import IntegrationMethod
@@ -52,6 +52,18 @@ from .utils.multiprocessing import cpu_count
 
 logger = logging.getLogger(__name__)
 error = None
+
+
+def _absolute_solidangle(correctSolidAngle):
+    """Different setups share the same intensity scale only with the absolute solid angle:
+    any enabled correction (including `True`) is converted to ABSOLUTE.
+
+    :param correctSolidAngle: None, bool, int, str or SolidAngleCorrection
+    :return: SolidAngleCorrection, ABSOLUTE or OFF
+    """
+    if SolidAngleCorrection.parse(correctSolidAngle):
+        return SolidAngleCorrection.ABSOLUTE
+    return SolidAngleCorrection.OFF
 
 
 class MultiGeometry:
@@ -137,7 +149,7 @@ class MultiGeometry:
 
         :param lst_data: list of numpy array
         :param npt: number of points int the integration
-        :param correctSolidAngle: correct for solid angle (all processing are then done in absolute solid angle !)
+        :param correctSolidAngle: correct for solid angle: all processing are then done in absolute solid angle, so any enabled value (`True`, ...) means `SolidAngleCorrection.ABSOLUTE`
         :param lst_variance: list of array containing the variance of the data. If not available, no error propagation is done
         :type lst_variance: list of ndarray
         :param error_model: When the variance is unknown, an error model can be given: "poisson" (variance = I), "azimuthal" (variance = (I-<I>)^2)
@@ -154,6 +166,7 @@ class MultiGeometry:
         :return: 2th/I or a dict with everything depending on "all"
         :rtype: Integrate1dResult, dict
         """
+        correctSolidAngle = _absolute_solidangle(correctSolidAngle)
         method = IntegrationMethod.select_one_available(method, dim=1)
         nb_geometry = self.nb_geometry
         if len(lst_data) == 0:
@@ -179,8 +192,6 @@ class MultiGeometry:
 
         def _integrate(args):
             ai, data, monitor, var, mask, flat = args
-            if correctSolidAngle:
-                monitor *= ai.detector.pixel1 * ai.detector.pixel2 / ai.dist ** 2
             return ai.integrate1d_ng(data, npt=npt,
                                     correctSolidAngle=correctSolidAngle,
                                     variance=var, error_model=error_model,
@@ -227,7 +238,7 @@ class MultiGeometry:
 
         :param lst_data: list of numpy array
         :param npt: number of points int the integration
-        :param correctSolidAngle: correct for solid angle (all processing are then done in absolute solid angle !)
+        :param correctSolidAngle: correct for solid angle: all processing are then done in absolute solid angle, so any enabled value (`True`, ...) means `SolidAngleCorrection.ABSOLUTE`
         :param lst_variance: list of array containing the variance of the data. If not available, no error propagation is done
         :type lst_variance: list of ndarray
         :param error_model: When the variance is unknown, an error model can be given: "poisson" (variance = I), "azimuthal" (variance = (I-<I>)^2)
@@ -244,6 +255,7 @@ class MultiGeometry:
         :return: I/2th/chi or a dict with everything depending on "all"
         :rtype: Integrate2dResult, dict
         """
+        correctSolidAngle = _absolute_solidangle(correctSolidAngle)
         if len(lst_data) == 0:
             raise RuntimeError("List of images cannot be empty")
         nb_geometry = self.nb_geometry
@@ -271,8 +283,6 @@ class MultiGeometry:
 
         def _integrate(args):
             ai, data, monitor, var, mask, flat = args
-            if correctSolidAngle:
-                monitor *= ai.detector.pixel1 * ai.detector.pixel2 / ai.dist ** 2
 
             return ai.integrate2d_ng(data,npt_rad=npt_rad, npt_azim=npt_azim,
                                     correctSolidAngle=correctSolidAngle,
@@ -449,7 +459,7 @@ class MultiGeometryFiber:
         :param int npt_ip: number of points to be used along the in-plane axis
         :param int npt_oop: number of points to be used along the out-of-plane axis
         :param bool vertical_integration: If True, integrates along unit_ip; if False, integrates along unit_oop
-        :param bool correctSolidAngle: correct for solid angle of each pixel if True
+        :param correctSolidAngle: correct for solid angle: all processing are then done in absolute solid angle, so any enabled value (`True`, ...) means `SolidAngleCorrection.ABSOLUTE`
         :param lst_mask: numpy.Array or list of numpy.array which mask the lst_data.
         :param float dummy: value for dead/masked pixels
         :param float delta_dummy: precision for dummy value
@@ -469,6 +479,7 @@ class MultiGeometryFiber:
         :return: chi bins center positions and regrouped intensity
         :rtype: Integrate1dResult
         """
+        correctSolidAngle = _absolute_solidangle(correctSolidAngle)
         if (isinstance(method, (tuple, list)) and method[0] != "no") or (isinstance(method, IntegrationMethod) and method.split != "no"):
             logger.warning(f"Method {method} is using a pixel-splitting scheme. GI integration should be use WITHOUT PIXEL-SPLITTING! The results could be wrong!")
 
@@ -526,9 +537,8 @@ class MultiGeometryFiber:
             results = self.threadpool.map(_integrate,
                                           zip(self.fis, lst_data, normalization_factor, lst_variance, lst_mask, lst_flat))
         for res, fi in zip(results, self.fis):
-            sac = (fi.pixel1 * fi.pixel2 / fi.dist ** 2) if correctSolidAngle else 1.0
             count += res.count
-            normalization += res.sum_normalization * sac
+            normalization += res.sum_normalization
             signal += res.sum_signal
             if res.sigma is not None:
                 if variance is None:
@@ -586,7 +596,7 @@ class MultiGeometryFiber:
         :param pyFAI.units.UnitFiber/str unit_oop: unit to describe the out-of-plane axis. If not provided, it takes qoop_nm^-1
         :param list oop_range: The lower and upper range of the out-of-plane unit. If not provided, range is simply (data.min(), data.max()). Values outside the range are ignored. Optional.
         :param int sample_orientation: 1-4, four different orientation of the fiber axis regarding the detector main axis, from 1 to 4 is +90º
-        :param bool correctSolidAngle: correct for solid angle of each pixel if True
+        :param correctSolidAngle: correct for solid angle: all processing are then done in absolute solid angle, so any enabled value (`True`, ...) means `SolidAngleCorrection.ABSOLUTE`
         :param lst_mask: numpy.Array or list of numpy.array which mask the lst_data.
         :param float dummy: value for dead/masked pixels
         :param float delta_dummy: precision for dummy value
@@ -606,6 +616,7 @@ class MultiGeometryFiber:
         :return: regrouped intensity and unit arrays
         :rtype: Integrate2dResult
         """
+        correctSolidAngle = _absolute_solidangle(correctSolidAngle)
         if (isinstance(method, (tuple, list)) and method[0] != "no") or (isinstance(method, IntegrationMethod) and method.split != "no"):
             logger.warning(f"Method {method} is using a pixel-splitting scheme. GI integration should be use WITHOUT PIXEL-SPLITTING! The results could be wrong!")
 
@@ -656,10 +667,9 @@ class MultiGeometryFiber:
             results = self.threadpool.map(_integrate,
                 zip(self.fis, lst_data, normalization_factor, lst_variance, lst_mask, lst_flat))
         for res, ai in zip(results, self.fis):
-            sac = (ai.pixel1 * ai.pixel2 / ai.dist ** 2) if correctSolidAngle else 1.0
             count += res.count
             signal += res.sum_signal
-            normalization += res.sum_normalization * sac
+            normalization += res.sum_normalization
             if res.sigma is not None:
                 if variance is None:
                     variance = res.sum_variance.astype(numpy.float64)  # explicit copy !

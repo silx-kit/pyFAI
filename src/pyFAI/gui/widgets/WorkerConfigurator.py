@@ -32,7 +32,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "10/11/2026"
+__date__ = "04/12/2026"
 __status__ = "production"
 
 from typing import ClassVar
@@ -43,7 +43,7 @@ import numpy
 from silx.gui import qt
 
 from ... import method_registry
-from ...containers import ErrorModel, PolarizationDescription
+from ...containers import ErrorModel, PolarizationDescription, SolidAngleCorrection
 from ...integrator import load_engines
 from ...io import integration_config
 from ...io.ponifile import PoniFile
@@ -96,6 +96,8 @@ class WorkerConfigurator(qt.QWidget):
 
         # automatic by default (not set in the ui file: the loader cannot read Qt::PartiallyChecked)
         self.__setCorrectAbsorption(None)
+        # relative solid angle by default (partially checked: not settable in the ui file either)
+        self.__setSolidAngle(SolidAngleCorrection.RELATIVE)
 
         # Connect widget to edit the wavelength
         wavelengthUnit = DataModel()
@@ -304,6 +306,20 @@ class WorkerConfigurator(qt.QWidget):
     def getPoniDict(self):
         return self.getPoni().as_dict()
 
+    def __getSolidAngle(self) -> SolidAngleCorrection:
+        """Value of the tristate checkbox: unchecked is off, partially checked is relative, checked is absolute"""
+        state = self.do_solid_angle.checkState()
+        if state == qt.Qt.CheckState.Checked:
+            return SolidAngleCorrection.ABSOLUTE
+        return SolidAngleCorrection.RELATIVE if state == qt.Qt.CheckState.PartiallyChecked else SolidAngleCorrection.OFF
+
+    def __setSolidAngle(self, value):
+        """Set the tristate checkbox from a SolidAngleCorrection, or what `SolidAngleCorrection.parse` accepts"""
+        state = {SolidAngleCorrection.OFF: qt.Qt.CheckState.Unchecked,
+                 SolidAngleCorrection.RELATIVE: qt.Qt.CheckState.PartiallyChecked,
+                 SolidAngleCorrection.ABSOLUTE: qt.Qt.CheckState.Checked}.get(SolidAngleCorrection.parse(value), qt.Qt.CheckState.PartiallyChecked)  # historical powers of cos are shown as relative
+        self.do_solid_angle.setCheckState(state)
+
     def __getCorrectAbsorption(self) -> bool | None:
         """Value of the tristate checkbox: None (automatic) when partially checked"""
         state = self.do_absorption.checkState()
@@ -384,7 +400,7 @@ class WorkerConfigurator(qt.QWidget):
 
         # processing-config
         wc.chi_discontinuity_at_0 = bool(self.chi_discontinuity_at_0.isChecked())
-        wc.correct_solid_angle = bool(self.do_solid_angle.isChecked())
+        wc.correct_solid_angle = self.__getSolidAngle()
         wc.correct_absorption = self.__getCorrectAbsorption()
         wc.error_model = ErrorModel(self.error_model.currentIndex())
 
@@ -482,7 +498,7 @@ class WorkerConfigurator(qt.QWidget):
 
         # processing-config
         wc.chi_discontinuity_at_0 = bool(self.chi_discontinuity_at_0.isChecked())
-        wc.correct_solid_angle = bool(self.do_solid_angle.isChecked())
+        wc.correct_solid_angle = self.__getSolidAngle()
         wc.correct_absorption = self.__getCorrectAbsorption()
         wc.error_model = ErrorModel(self.error_model.currentIndex())
 
@@ -645,7 +661,7 @@ class WorkerConfigurator(qt.QWidget):
             self.tilt_angle_deg.setText(f"{numpy.rad2deg(unit_ip.tilt_angle):.2f}")
             self.sample_orientation.setText(str(unit_ip.sample_orientation))
 
-        self.do_solid_angle.setChecked(bool(wc.correct_solid_angle))
+        self.__setSolidAngle(wc.correct_solid_angle)
         self.__setCorrectAbsorption(wc.correct_absorption)
         self.do_dummy.setChecked(wc.do_dummy)
         self.do_dark.setChecked(wc.do_dark)
