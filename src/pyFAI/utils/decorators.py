@@ -36,7 +36,6 @@ __docformat__ = 'restructuredtext'
 import functools
 import inspect
 import logging
-import sys
 import time
 import traceback
 from collections.abc import Callable
@@ -87,7 +86,7 @@ def deprecated(func=None, reason=None, replacement=None, since_version=None,
 
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
-            name = func.func_name if sys.version_info[0] < 3 else func.__name__
+            name = func.__name__
 
             deprecated_warning(type_='Function',
                                name=name,
@@ -178,7 +177,7 @@ def timeit(func):
         t1 = time.perf_counter()
         res = func(*arg, **kw)
         t2 = time.perf_counter()
-        name = func.func_name if sys.version_info[0] < 3 else func.__name__
+        name = func.__name__
         timelog.warning("%s took %.3fs", name, t2 - t1)
         return res
 
