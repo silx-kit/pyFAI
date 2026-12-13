@@ -220,7 +220,7 @@ class lazy_property:
 
     def __init__(self, fget):
         self.fget = fget
-        self.func_name = fget.func_name if sys.version_info[0] < 3 else fget.__name__
+        self.func_name = fget.__name__
 
     def __get__(self, obj, cls):
         if obj is None:
