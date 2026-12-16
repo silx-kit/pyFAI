@@ -35,7 +35,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "25/08/2026"
+__date__ = "16/12/2026"
 __status__ = "development"
 __docformat__ = 'restructuredtext'
 
@@ -509,16 +509,16 @@ class PointGroup:
         """
         Constructor
 
-        :param points: list of points
+        :param points: list or (N, 2) array of points, copied
         :param ring: ring number
         :param annotate: reference to the matplotlib annotate output
         :param plot: reference to the matplotlib plot
         :param force_label: allows to enforce the label
         """
-        if points:
-            self.points = points
-        else:
+        if points is None:
             self.points = []
+        else:
+            self.points = [[float(p[0]), float(p[1])] for p in points]
         if force_label:
             self.__label = force_label
             self.__code = self.set_label(force_label)
