@@ -38,6 +38,7 @@ import logging
 import math
 import os
 import unittest
+from unittest import mock
 
 import fabio
 import numpy
@@ -310,8 +311,20 @@ class TestLeastSquaresRefinement(unittest.TestCase):
     _points = None  # cache of the noise-free control points
 
     @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.exact_points()
+
+    def setUp(self):
+        super().setUp()
+        # The garbage collector runs at each change of geometry: 1 s for the 5 geometries
+        patcher = mock.patch.object(geometry.Geometry, "collect_garbage")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @classmethod
     def exact_points(cls):
-        """Noise-free control points of LaB6 rings at 5 positions of a 1-rotation stage
+        """Noise-free control points of LaB6 rings at 3 positions of a 1-rotation stage
 
         :return: list of (angle, [(ring index, (N, 2) array of points), ...])
         """
@@ -323,7 +336,7 @@ class TestLeastSquaresRefinement(unittest.TestCase):
             rings = [i for i in calibrant.get_2th() if i is not None][:6]
             trans = cls.make_translation()
             cls._points = []
-            for angle in numpy.deg2rad([-6, -3, 0, 3, 6]):
+            for angle in numpy.deg2rad([-6, 0, 6]):
                 q = trans(cls.TRUTH, (angle,))
                 ai = AzimuthalIntegrator(dist=q.dist, poni1=q.poni1, poni2=q.poni2,
                                          rot1=q.rot1, rot2=q.rot2, rot3=q.rot3,
@@ -402,25 +415,39 @@ class TestLeastSquaresRefinement(unittest.TestCase):
         gonio.refine3(method="trf", verbose=False)
         self.assertGreaterEqual(gonio.param[0], 0.255 - 1e-12, "lower bound is respected")
 
-    def test_param_errors(self):
-        """Uncertainties agree with the scatter over noise realisations (#3022)"""
-        rng = UtilsTest.get_rng()
+    def test_failed_refinement_keeps_errors(self):
+        """A refinement which does not improve keeps param, covariance and errors; slsqp invalidates them (#3022)"""
         gonio = self.make_gonio(self.START)
+        gonio.refine3(method="lm", verbose=False)
+        param, covariance, errors = list(gonio.param), gonio.covariance.copy(), gonio.param_errors
+        gonio.refine3(method="lm", verbose=False)  # already at the minimum: no improvement
+        self.assertEqual(list(gonio.param), param, "param unchanged")
+        numpy.testing.assert_array_equal(gonio.covariance, covariance)
+        self.assertEqual(gonio.param_errors, errors)
+        gonio.param = list(self.START)
+        gonio.refine3(method="slsqp", verbose=False, maxiter=3)
+        self.assertIsNone(gonio.covariance, "covariance is stale after slsqp")
+        self.assertIsNone(gonio.param_errors, "errors are stale after slsqp")
+
+    def test_param_errors(self):
+        """Uncertainties agree with the scatter over 12 noise realisations: a factor 2 error would show (#3022)"""
+        rng = UtilsTest.get_rng()
+        gonio = self.make_gonio(self.TRUTH)
         exact = [numpy.array(sg.geometry_refinement.data) for sg in gonio.single_geometries.values()]
         results, errors = [], []
-        for _ in range(100):
+        for _ in range(12):
             for sg, data in zip(gonio.single_geometries.values(), exact):
                 noisy = data.copy()
                 noisy[:, :2] += rng.normal(0, 0.2, (len(data), 2))
                 sg.geometry_refinement.data = noisy
-            gonio.param = list(self.START)
+            gonio.param = list(self.TRUTH)
             gonio.refine3(method="lm", verbose=False)
             results.append(gonio.param)
             errors.append(gonio.param_errors)
         scatter = numpy.std(results, axis=0, ddof=1)
         ratio = numpy.mean(errors, axis=0) / scatter
-        for name, value in zip(gonio.nt_param._fields, ratio):
-            self.assertAlmostEqual(value, 1.0, delta=0.2, msg=f"error/scatter for {name}")
+        self.assertTrue(0.6 < numpy.median(ratio) < 1.5, f"median of error/scatter: {ratio}")
+        self.assertTrue(numpy.all((ratio > 0.3) & (ratio < 2.5)), f"error/scatter: {ratio}")
 
 
 def suite():

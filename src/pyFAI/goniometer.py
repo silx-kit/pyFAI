@@ -846,7 +846,8 @@ class GoniometerRefinement(Goniometer):
                 self.bounds = list(bounds)
         self.pos_function = pos_function
         self.fit_wavelength = "wavelength" in self.trans_function.codes
-        self.covariance = None  # covariance matrix of the free parameters, set by the lm/trf refinement
+        # Set by the lm/trf refinement, reset to None when another refinement changes `param`
+        self.covariance = None  # covariance matrix of the free parameters
         self.param_errors = None  # standard deviation of the parameters (NaN when fixed), same layout as `param`
 
     def new_geometry(self, label, image=None, metadata=None, control_points=None,
@@ -996,6 +997,7 @@ class GoniometerRefinement(Goniometer):
             else:
                 print(f"maxdelta on: {i} {self.param[i]} --> {newparam[i]}")
             self.param = newparam
+            self.covariance = self.param_errors = None  # no longer valid
             # update wavelength after successful optimization: not easy
             # if self.fit_wavelength:
             #     self.wavelength = self.
@@ -1078,6 +1080,7 @@ class GoniometerRefinement(Goniometer):
                 print(f"maxdelta on {free[i]}: {param[i]} --> {res.x[i]} ")
 
             self.param = self.calc_param3(res.x, free, const)
+            self.covariance = self.param_errors = None  # no longer valid
             return new_delta_theta2
         else:
             return old_delta_theta2
