@@ -876,6 +876,24 @@ class TestBugRegression(unittest.TestCase):
                          "the serialized format is unchanged")
         self.assertEqual(WorkerConfig.from_dict(dico).method, wc.method)
 
+    def test_bug_3023(self):
+        """`ControlPoints.append` has to accept numpy arrays (#3023) and not alias its input"""
+        from ..control_points import ControlPoints
+
+        pts = numpy.array([[1., 2.], [3., 4.]])
+        cp = ControlPoints()
+        cp.append(pts, ring=0)
+        cp.append(pts[:1], ring=1)
+        cp.append(numpy.zeros((0, 2)), ring=2)
+        self.assertEqual(cp.getList(), [[1., 2., 0], [3., 4., 0], [1., 2., 1]])
+        pts[0, 0] = 99  # no aliasing
+        self.assertEqual(cp.getList()[0][0], 1.)
+
+        lst = [[5., 6.]]
+        cp.append(lst, ring=3)
+        lst[0][0] = 99
+        self.assertEqual(cp.getList()[-1][0], 5., "no aliasing of lists either")
+
 class TestBug1703(unittest.TestCase):
     """
     Check the normalization affect properly the propagated errors/intensity
