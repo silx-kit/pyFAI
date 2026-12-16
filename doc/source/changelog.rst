@@ -1,5 +1,5 @@
 :Author: Jérôme Kieffer
-:Date: 24/11/2026
+:Date: 16/12/2026
 :Keywords: changelog
 
 Change-log of versions
@@ -22,6 +22,7 @@ Change-log of versions
   * `Geometry.position_array()` caches the position of the pixel centers (until the geometry changes), shared by all the centers arrays (2theta, chi, q, r...): each extra quantity saves about 0.1 s on a 6 Mpix detector, e.g. the control points extraction of the goniometer tutorial is another 10 to 15 % faster, but the memory used grows by 149 MB per geometry on such a detector. The result is shared: do not modify it in-place (#2999)
   * Non-linear radial units (`log10(q.m)`, `log(q.nm)`, `log(1+q.nm)`, `log(1+q.A)`, `arcsinh(q.nm)`, `arcsinh(q.A)`) expose their `linear_unit` and `linearize_formula` in `extra_parameters`, and the result of the integration can be re-linearized with the new public `linearize_radial()`, `radial_range` included (#3010)
   * `correctSolidAngle` of the integrators is now a `SolidAngleCorrection` enum (OFF=0, DEPRECATED=1, UNUSED=2, RELATIVE=3, ABSOLUTE=4: integers 1-3 keep their historical meaning, the power of cos(incidence), and `True` is RELATIVE): the absolute solid angle (`pix1*pix2/dist²`) puts detectors at different distances on the same intensity scale. Available in the worker/JSON configuration (`"correct_solid_angle": "ABSOLUTE"`), saved in Nexus files and always used by `MultiGeometry` (#3005)
+  * `GoniometerRefinement.refine3` gains `method="lm"` and `"trf"` (Levenberg-Marquardt least-squares on the vector of residuals, with `residuals()`, `param_errors` and `covariance`): they converge where SLSQP stalls on correlated geometries (#3022)
 
 - Bug fixes:
 
