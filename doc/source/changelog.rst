@@ -20,7 +20,7 @@ Change-log of versions
   * `pyFAI-integrate` and `diff_map` gain the option `--chunksize` (also `chunksize` in the diff_map configuration) (#2982)
   * `HDF5Writer` and `AzintWriter` gain `accumulators=False`: when set, `sum_signal`, `sum_variance`, `sum_normalization`,
     `sum_normalization2` (and `sum_crossed`, once computed) of each frame are stored as float32 stacks compressed with ZFP (lossless)
-    in the NXcollection `accumulators` of the NXdata (#2982)
+    in the NXcollection `accumulators` of the NXdata, also available as `pyFAI-integrate --accumulators` (#2982)
 
 - Bug fixes:
 

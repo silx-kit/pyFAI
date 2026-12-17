@@ -64,6 +64,7 @@ class TestIntegrateApp(unittest.TestCase):
             self.monitor_key = None
             self.write_mode = None
             self.chunksize = None
+            self.accumulators = False
 
         def __repr__(self):
             return "\n".join([f"{k}: {self.__getattribute__(k)}" for k in dir(self) if "_" not in k])
@@ -255,6 +256,27 @@ class TestIntegrateApp(unittest.TestCase):
             dataset = h5["entry_0000/integrate/results/data"]
             self.assertEqual(dataset.chunks, (2, 3))
             self.assertEqual(dataset.shape, (5, 3))
+
+    def test_accumulators(self):
+        "Option --accumulators (#2982)"
+        data = numpy.array([[0, 0], [0, 100], [0, 0]])
+        files = [self.create_edf_file(f"accu{i}.edf", data) for i in range(3)]
+        for ext, path in ((".h5", "entry_0000/integrate/results"), (".nxs", "data")):
+            for accumulators in (False, True):
+                options = self.Options()
+                options.json = self.create_json()
+                options.accumulators = accumulators
+                options.output = os.path.join(self._test_path(), f"accu_{accumulators}{ext}")
+                pyFAI.app.integrate.integrate_shell(options, files)
+                with h5py.File(options.output, mode="r") as h5:
+                    if ext == ".nxs":
+                        path = f"{h5.attrs['default']}/data"
+                    if accumulators:
+                        sum_signal = h5[path + "/accumulators/sum_signal"]
+                        self.assertEqual(sum_signal.shape[0], 3)
+                        self.assertEqual(sum_signal.dtype, numpy.float32)
+                    else:
+                        self.assertNotIn("accumulators", h5[path])
 
     def test_multiframes_to_h5(self):
         options = self.Options()
