@@ -3,7 +3,7 @@
 #    Project: Fast Azimuthal integration
 #             https://github.com/silx-kit/pyFAI
 #
-#    Copyright (C) 2017-2025 European Synchrotron Radiation Facility, Grenoble, France
+#    Copyright (C) 2017-2026 European Synchrotron Radiation Facility, Grenoble, France
 #
 #    Principal author:       Jérôme Kieffer (Jerome.Kieffer@ESRF.eu)
 #
@@ -33,7 +33,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "25/08/2026"
+__date__ = "16/12/2026"
 __status__ = "production"
 
 from typing import ClassVar
@@ -80,10 +80,19 @@ class Dexela2923(Detector):
     MAX_SHAPE = (3888, 3072)
 
 
+class Varex(Detector):
+    """
+    Varex XRD 4343CT detector
+    """
+    force_pixel = True
+    PIXEL_SIZE = (150e-6, 150e-6)
+    aliases = ("Varex XRD 4343CT",)
+    MAX_SHAPE = (2880, 2880)
+
+
 class Basler(Detector):
     """
     Basler camera are simple CCD camara over GigaE
-
     """
     MANUFACTURER = "Basler"
     force_pixel = True
@@ -95,7 +104,6 @@ class Basler(Detector):
 class Perkin(Detector):
     """
     Perkin detector
-
     """
     MANUFACTURER = "Perkin Elmer"
 

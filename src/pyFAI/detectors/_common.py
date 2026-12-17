@@ -32,7 +32,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "04/09/2026"
+__date__ = "29/11/2026"
 __status__ = "stable"
 
 import copy
@@ -280,13 +280,15 @@ class Detector(metaclass=DetectorMeta):
         self._orientation = orientation
 
         if sensor is None:
+            sensor = self.default_sensor()
+        if sensor is None:
             logger.info("No sensor configuration provided; using default behaviour.")
         else:
             self.sensor = sensor  # the property validates and converts
 
 
     def __repr__(self):
-        """Nice representation of the instance
+        """Nice representation of the instance, single-liner
         """
         txt = f"Detector {self.name}"
         if self.splinefile:
@@ -300,6 +302,26 @@ class Detector(metaclass=DetectorMeta):
         if self.sensor:
             txt += f"\t {self.sensor}"
         return txt
+
+    def pretty_print(self):
+        """Nice representation of the instance, multiline
+        """
+        res = [f"Detector: {self.name}"]
+        if self.splinefile:
+            res.append(f"Spline: {self.splinefile}")
+        if (self._pixel1 is None) or (self._pixel2 is None):
+            return "Undefined detector"
+        else:
+            res.append(f"Pixel size: {to_eng(self._pixel1)}m, {to_eng(self._pixel2)}m")
+        res.append(f"Shape: {self.shape}")
+        res.append(f"Max shape: {self.max_shape}")
+        res.append(f"Binning: {self.binning}")
+        # "configuration": detector.get_config(),
+        if self.orientation:
+            res.append(f"Orientation: {self.orientation.name} ({self.orientation.value})")
+        if self.sensor:
+            res.append(f"Sensor: {self.sensor}")
+        return os.linesep.join(res)
 
     def __copy__(self):
         """
@@ -383,8 +405,28 @@ class Detector(metaclass=DetectorMeta):
         self._orientation = Orientation(config.get("orientation", 0))
         # the property converts the serialized dict, `SensorConfig(dict)` would
         # store it as the `material` field instead
-        self.sensor = config.get("sensor")
+        # a configuration without sensor (old PONI file) gets the default of the detector
+        sensor = config.get("sensor")
+        self.sensor = self.default_sensor() if sensor is None else sensor
         return self
+
+    @classmethod
+    def default_sensor(cls) -> SensorConfig | None:
+        """Sensor assumed for this detector when the user does not provide one.
+
+        This is the first entry of `SENSORS`, the allowed sensors of the detector.
+        When several are possible, it is logged that the first one is assumed.
+        Detectors which do not know their sensor (empty `SENSORS`) return None.
+
+        :return: a new SensorConfig (the instances are mutable), or None
+        """
+        if not cls.SENSORS:
+            return None
+        sensor = cls.SENSORS[0].copy()
+        if len(cls.SENSORS) > 1:
+            logger.info("%s has several possible sensors [%s]: assuming %s",
+                        cls.__name__, "|".join(str(i) for i in cls.SENSORS), sensor)
+        return sensor
 
     def get_config(self):
         """Return the configuration with arguments to the constructor

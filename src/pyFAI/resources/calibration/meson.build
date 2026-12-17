@@ -14,6 +14,7 @@ py.install_sources(
     'NaCl.D',
     'Ni.D',
     'PBBA.D',
+    'PBBA_full.D',
     'Pt.D',
     'Si.D',
     'Si_SRM640.D',

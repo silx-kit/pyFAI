@@ -31,10 +31,13 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jérôme.Kieffer@esrf.fr"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "03/11/2026"
+__date__ = "04/12/2026"
 
 import copy
 import logging
+import subprocess
+import sys
+import textwrap
 import unittest
 
 import fabio
@@ -349,6 +352,46 @@ class TestContainer(unittest.TestCase):
         self.assertEqual(list(d.keys()), ["a", "b"])
         self.assertEqual(list(e.values()), [1, 2])
         self.assertEqual(list(d.items()), [("a", 1), ("b", 2)])
+
+
+    def test_bug_3003(self):
+        """#3003: `union` from several threads must not corrupt the heap.
+
+        The precompiled numexpr expressions shared at class level are not thread-safe
+        (numexpr#569) on small arrays, whatever NUMEXPR_NUM_THREADS. The scenario runs in a
+        subprocess since a heap corruption kills the interpreter.
+        """
+        script = textwrap.dedent("""
+            import threading
+            import numpy
+            from pyFAI import containers
+
+            def make_result(n, rng):
+                res = containers.Integrate1dResult(numpy.arange(n), numpy.zeros(n), numpy.zeros(n))
+                res._set_sum_signal(rng.random(n))
+                res._set_sum_normalization(rng.random(n) + 1)
+                res._set_sum_normalization2(rng.random(n) + 1)
+                res._set_sum_variance(rng.random(n))
+                res._set_count(rng.random(n) + 1)
+                res._set_error_model(containers.ErrorModel.POISSON)
+                return res
+
+            def worker(tid):
+                rng = numpy.random.default_rng(tid)
+                for i in range(500):
+                    n = (17, 97, 512, 1000)[(i + tid) % 4]
+                    out = make_result(n, rng).union(make_result(n, rng))
+                    assert out.intensity.shape == (n,)
+
+            threads = [threading.Thread(target=worker, args=(t,)) for t in range(4)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            """)
+        proc = subprocess.run([sys.executable, "-c", script], env=UtilsTest.get_test_env(),
+                              capture_output=True, text=True, timeout=600)
+        self.assertEqual(proc.returncode, 0, msg=f"#3003: return code {proc.returncode}\n{proc.stderr[-2000:]}")
 
 
 class TestRebin1dSector(unittest.TestCase):
@@ -698,11 +741,67 @@ class TestRebin1dSector(unittest.TestCase):
             res2d.to_1dresults(radial_range=(30.0, 40.0))
 
 
+class TestSolidAngleCorrection(unittest.TestCase):
+    """The enum behind `correctSolidAngle` (#3005)"""
+
+    def test_values(self):
+        SAC = containers.SolidAngleCorrection
+        self.assertEqual((SAC.OFF, SAC.DEPRECATED, SAC.UNUSED, SAC.RELATIVE, SAC.ABSOLUTE), (0, 1, 2, 3, 4))
+        self.assertEqual([i.name for i in SAC], ["OFF", "DEPRECATED", "UNUSED", "RELATIVE", "ABSOLUTE"])
+
+    def test_order(self):
+        "power of cos(incidence) given to the engines, ABSOLUTE is RELATIVE scaled afterwards"
+        SAC = containers.SolidAngleCorrection
+        self.assertEqual([i.order for i in SAC], [0, 1, 2, 3, 3])
+
+    def test_parse_enum(self):
+        SAC = containers.SolidAngleCorrection
+        for member in SAC:
+            self.assertIs(SAC.parse(member), member)
+
+    def test_parse_bool_none(self):
+        "historical boolean API: True is the relative correction"
+        SAC = containers.SolidAngleCorrection
+        self.assertIs(SAC.parse(True), SAC.RELATIVE)
+        self.assertIs(SAC.parse(False), SAC.OFF)
+        self.assertIs(SAC.parse(None), SAC.OFF)
+
+    def test_parse_int(self):
+        SAC = containers.SolidAngleCorrection
+        for value, member in enumerate(SAC):
+            self.assertIs(SAC.parse(value), member)
+        self.assertIs(SAC.parse(numpy.int64(4)), SAC.ABSOLUTE)
+        self.assertIs(SAC.parse(numpy.bool_(True)), SAC.RELATIVE)
+        self.assertIs(SAC.parse(3), SAC.RELATIVE)
+        self.assertIs(SAC.parse(1), SAC.DEPRECATED)  # the integer 1 is cos¹, only True is RELATIVE
+        for value in (-1, 5):
+            with self.assertRaises(ValueError):
+                SAC.parse(value)
+
+    def test_parse_str(self):
+        "case insensitive, the beginning of the name is enough"
+        SAC = containers.SolidAngleCorrection
+        for text, member in (("off", SAC.OFF), ("Relative", SAC.RELATIVE), ("REL", SAC.RELATIVE),
+                             ("absolute", SAC.ABSOLUTE), (" abs ", SAC.ABSOLUTE), ("A", SAC.ABSOLUTE)):
+            self.assertIs(SAC.parse(text), member, text)
+        for text in ("", "   ", "foo", "absolutely"):
+            with self.assertRaises(ValueError, msg=repr(text)):
+                SAC.parse(text)
+
+    def test_truthiness(self):
+        "the enum can still be used as a boolean"
+        SAC = containers.SolidAngleCorrection
+        self.assertFalse(SAC.OFF)
+        self.assertTrue(SAC.RELATIVE)
+        self.assertTrue(SAC.ABSOLUTE)
+
+
 def suite():
     loader = unittest.defaultTestLoader.loadTestsFromTestCase
     testsuite = unittest.TestSuite()
     testsuite.addTest(loader(TestContainer))
     testsuite.addTest(loader(TestRebin1dSector))
+    testsuite.addTest(loader(TestSolidAngleCorrection))
     return testsuite
 
 

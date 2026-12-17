@@ -31,7 +31,7 @@ __author__ = "Valentin Valls"
 __contact__ = "valentin.valls@esrf.fr"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "17/09/2026"
+__date__ = "03/12/2026"
 
 import logging
 import os.path
@@ -43,9 +43,9 @@ import numpy
 
 from .. import detector_factory, units
 from .. import worker as worker_mdl
-from ..containers import Integrate1dResult, Integrate2dResult
+from ..containers import Integrate1dResult, Integrate2dResult, SolidAngleCorrection
 from ..integrator.azimuthal import AzimuthalIntegrator
-from ..io.integration_config import ConfigurationReader
+from ..io.integration_config import ConfigurationReader, WorkerConfig
 from ..io.ponifile import PoniFile
 from ..worker import PixelwiseWorker, Worker
 from . import utilstest
@@ -615,11 +615,39 @@ class TestWorkerConfig(unittest.TestCase):
         self.assertEqual(result['integrator_method'],  integration_options['integrator_name'], "'integrator_name' matches")
 
 
+class TestWorkerSolidAngle(unittest.TestCase):
+    """The worker keeps the kind of solid-angle correction of its configuration (#3005)"""
+
+    def test_absolute(self):
+        SAC = SolidAngleCorrection
+        detector = detector_factory("Pilatus100k")
+        ai = AzimuthalIntegrator(dist=0.1, wavelength=1e-10, detector=detector)
+        data = utilstest.UtilsTest.get_rng().random(detector.shape) + 1.0
+        intensity = {}
+        for value in (True, False, SAC.ABSOLUTE, "absolute"):
+            worker = Worker(ai, shapeOut=(1, 100))
+            worker.output = "raw"
+            worker.set_config(WorkerConfig(correct_solid_angle=value, nbpt_rad=100, nbpt_azim=1, unit="2th_deg",
+                                           method=("no", "histogram", "cython")))
+            self.assertIs(worker.correct_solid_angle, SAC.parse(value), repr(value))
+            written = worker.get_worker_config().as_dict()["correct_solid_angle"]
+            self.assertEqual(written, "ABSOLUTE" if SAC.parse(value) == SAC.ABSOLUTE else value, repr(value))
+            intensity[repr(value)] = worker.process(data).intensity
+        rel = intensity["True"]
+        absolute = intensity["'absolute'"]
+        factor = ai.pixel1 * ai.pixel2 / ai.dist ** 2
+        valid = rel > 0
+        self.assertTrue(numpy.allclose(absolute[valid], rel[valid] / factor, rtol=1e-4), "absolute = relative / (pix1*pix2/dist²)")
+        self.assertTrue(numpy.allclose(absolute, intensity[repr(SAC.ABSOLUTE)]), "enum and text are the same")
+        self.assertFalse(numpy.allclose(rel, intensity["False"]), "no correction differs")
+
+
 def suite():
     loader = unittest.defaultTestLoader.loadTestsFromTestCase
     testsuite = unittest.TestSuite()
     testsuite.addTest(loader(TestWorker))
     testsuite.addTest(loader(TestWorkerConfig))
+    testsuite.addTest(loader(TestWorkerSolidAngle))
     return testsuite
 
 

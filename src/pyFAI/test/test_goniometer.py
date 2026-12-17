@@ -32,15 +32,19 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jérôme.Kieffer@esrf.fr"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "05/06/2026"
+__date__ = "16/12/2026"
 
 import logging
 import math
 import os
 import unittest
+from unittest import mock
 
+import fabio
 import numpy
 
+from .. import detectors, geometry
+from ..calibrant import CALIBRANT_FACTORY
 from ..goniometer import (
     ExtendedTransformation,
     GeometryTranslation,
@@ -50,6 +54,8 @@ from ..goniometer import (
     SingleGeometry,
     numexpr,
 )
+from ..control_points import ControlPoints
+from ..integrator.azimuthal import AzimuthalIntegrator
 from .utilstest import UtilsTest
 
 logger = logging.getLogger(__name__)
@@ -222,10 +228,234 @@ class TestTranslation(unittest.TestCase):
           gonio.extract_cp()
 
 
+class TestExtractControlPoints(unittest.TestCase):
+    """Quality of the control points extracted by `SingleGeometry.extract_cp`
+
+    Reference values measured on the implementation of 2026.11 (20 runs, the extraction is
+    randomized): they guard the quality of the result when `extract_cp` is optimized (#2999).
+    """
+
+    def test_extract_cp_pilatus1m(self):
+        """Extraction on the first 5 rings of AgBh (the following one is not visible), then refinement"""
+        with fabio.open(UtilsTest.getimage("Pilatus1M.edf")) as fimg:
+            frame = fimg.data
+        wl = 1e-10
+        pilatus = detectors.detector_factory("Pilatus1M")
+        behenate = CALIBRANT_FACTORY("AgBh")
+        behenate.wavelength = wl
+        initial = geometry.Geometry(detector=pilatus, wavelength=wl)
+        initial.setFit2D(1600, 200, 300)  # distance in mm, beam center in pixels
+        sg = SingleGeometry("pilatus1m", frame, calibrant=behenate, detector=pilatus, geometry=initial)
+        cp = sg.extract_cp(max_rings=5)
+        points = numpy.array(cp.getList())
+
+        self.assertEqual(sorted(set(points[:, 2].astype(int))), [0, 1, 2, 3, 4], "5 rings extracted")
+        # measured: 736 to 741 points
+        self.assertTrue(725 <= len(points) <= 755, f"Number of control points: {len(points)}")
+
+        # Rotations and wavelength are kept fixed: good practice for such a refinement
+        sg.geometry_refinement.refine2(fix=["rot1", "rot2", "rot3", "wavelength"])
+        # measured: chi2 between 1.1e-6 and 1.6e-6
+        chi2 = sg.geometry_refinement.chi2()
+        self.assertLess(chi2, 3e-6, f"chi2 after refinement: {chi2}")
+        ai = sg.get_ai()
+        for name, ref in (("dist", 1.63463), ("poni1", 0.0454399), ("poni2", 0.0309507)):
+            self.assertAlmostEqual(getattr(ai, name), ref, delta=1e-3 * ref, msg=f"{name} after refinement")
+
+    def test_extract_cp_synthetic(self):
+        """Extraction on a noise-free simulated image (Pilatus300k): the exact geometry is known.
+        No rotation, so that a refinement with fixed rotations can find it back."""
+        wl = 1e-10
+        pilatus = detectors.detector_factory("Pilatus300k")
+        behenate = CALIBRANT_FACTORY("AgBh")
+        behenate.wavelength = wl
+        truth = AzimuthalIntegrator(dist=0.25,
+                                    poni1=pilatus.shape[0] * pilatus.pixel1 * 0.4,
+                                    poni2=pilatus.shape[1] * pilatus.pixel2 * 0.4,
+                                    detector=pilatus, wavelength=wl)
+        image = behenate.fake_calibration_image(truth)
+
+        # Wrong guess: 2% on the distance, a few pixels on the beam center
+        fit2d = truth.getFit2D()
+        initial = geometry.Geometry(detector=pilatus, wavelength=wl)
+        initial.setFit2D(truth.dist * 1000 * 1.02, fit2d["centerX"] + 4, fit2d["centerY"] - 3)
+        sg = SingleGeometry("synthetic", image, calibrant=behenate, detector=pilatus, geometry=initial)
+        cp = sg.extract_cp(max_rings=5)
+        points = numpy.array(cp.getList())
+
+        self.assertEqual(sorted(set(points[:, 2].astype(int))), [0, 1, 2, 3, 4], "5 rings extracted")
+        # measured: 431 or 432 points
+        self.assertTrue(400 <= len(points) <= 460, f"Number of control points: {len(points)}")
+        # Every point lies on its ring of the exact geometry; measured: 0.13 mrad (a pixel is about 0.7 mrad)
+        tth_rings = numpy.array([i for i in behenate.get_2th() if i is not None])
+        error = numpy.abs(truth.tth(points[:, 0], points[:, 1]) - tth_rings[points[:, 2].astype(int)]).max()
+        self.assertLess(error, 0.25e-3, f"Control points are off their ring by {error * 1e3:.3f} mrad")
+
+        sg.geometry_refinement.refine2(fix=["rot1", "rot2", "rot3", "wavelength"])
+        # measured: chi2 = 8.3e-8
+        chi2 = sg.geometry_refinement.chi2()
+        self.assertLess(chi2, 3e-7, f"chi2 after refinement: {chi2}")
+        ai = sg.get_ai()
+        # measured: 2e-5 m on the distance, 3e-7 m on the PONI
+        self.assertAlmostEqual(ai.dist, truth.dist, delta=1e-3 * truth.dist, msg="dist after refinement")
+        self.assertAlmostEqual(ai.poni1, truth.poni1, delta=2e-6, msg="poni1 after refinement")
+        self.assertAlmostEqual(ai.poni2, truth.poni2, delta=2e-6, msg="poni2 after refinement")
+
+
+@unittest.skipUnless(numexpr, "Numexpr package is missing")
+class TestLeastSquaresRefinement(unittest.TestCase):
+    """Levenberg-Marquardt refinement of `GoniometerRefinement` (#3022)"""
+    TRUTH = (0.25, 0.03, 0.04, 0.02, 1.0, 0.1)
+    START = (0.26, 0.028, 0.042, 0.0, 0.95, 0.12)
+
+    _points = None  # cache of the noise-free control points
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.exact_points()
+
+    def setUp(self):
+        super().setUp()
+        # The garbage collector runs at each change of geometry: 1 s for the 5 geometries
+        patcher = mock.patch.object(geometry.Geometry, "collect_garbage")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @classmethod
+    def exact_points(cls):
+        """Noise-free control points of LaB6 rings at 3 positions of a 1-rotation stage
+
+        :return: list of (angle, [(ring index, (N, 2) array of points), ...])
+        """
+        if cls._points is None:
+            wl = 1e-10
+            det = detectors.detector_factory("Pilatus300k")
+            calibrant = CALIBRANT_FACTORY("LaB6")
+            calibrant.wavelength = wl
+            rings = [i for i in calibrant.get_2th() if i is not None][:6]
+            trans = cls.make_translation()
+            cls._points = []
+            for angle in numpy.deg2rad([-6, 0, 6]):
+                q = trans(cls.TRUTH, (angle,))
+                ai = AzimuthalIntegrator(dist=q.dist, poni1=q.poni1, poni2=q.poni2,
+                                         rot1=q.rot1, rot2=q.rot2, rot3=q.rot3,
+                                         detector=det, wavelength=wl)
+                tth = ai.center_array(unit="2th_rad")
+                groups = []
+                for idx, ring in enumerate(rings):
+                    # sub-pixel crossing of the ring along every 10th row of the detector
+                    delta = tth[::10] - ring
+                    row, col = numpy.nonzero(delta[:, :-1] * delta[:, 1:] < 0)
+                    frac = delta[row, col] / (delta[row, col] - delta[row, col + 1])
+                    groups.append((idx, numpy.column_stack([row * 10.0, col + frac])))
+                cls._points.append((angle, groups))
+        return cls._points
+
+    @staticmethod
+    def make_translation():
+        return GeometryTranslation(pos_names=["pos_angle"],
+                                   param_names=["dist", "poni1", "poni2", "rot1", "rot2_scale", "rot2_offset"],
+                                   dist_expr="dist", poni1_expr="poni1", poni2_expr="poni2",
+                                   rot1_expr="rot1", rot2_expr="pos_angle*rot2_scale+rot2_offset",
+                                   rot3_expr="0.0")
+
+    @classmethod
+    def make_gonio(cls, start):
+        """Goniometer with the control points of `exact_points`
+
+        :param start: starting values of the parameters
+        """
+        wl = 1e-10
+        calibrant = CALIBRANT_FACTORY("LaB6")
+        calibrant.wavelength = wl
+        gonio = GoniometerRefinement(list(start), lambda a: (a,), cls.make_translation(),
+                                     detector="Pilatus300k", wavelength=wl)
+        for angle, groups in cls.exact_points():
+            cp = ControlPoints(calibrant=calibrant)
+            for idx, points in groups:
+                cp.append(points, ring=idx)
+            gonio.new_geometry(f"pos{angle:.3f}", metadata=angle, control_points=cp, calibrant=calibrant)
+        return gonio
+
+    def test_bug_3022(self):
+        """`refine3(method="lm")` finds the exact geometry, with uncertainties (#3022)"""
+        gonio = self.make_gonio(self.START)
+        self.assertGreater(gonio.residu2(self.START), 1e-4, "starting point is far from the truth")
+        self.assertLess(gonio.residu2(self.TRUTH), 1e-12, "control points are exact")
+        gonio.refine3(method="lm", verbose=False)
+        self.assertLess(gonio.residu2(gonio.param), 1e-12, "chi2 after LM refinement")
+        for name, value, ref in zip(gonio.nt_param._fields, gonio.param, self.TRUTH):
+            self.assertAlmostEqual(value, ref, delta=1e-4 * max(abs(ref), 1), msg=name)
+        residuals = gonio.residuals(gonio.param)
+        self.assertEqual(residuals.ndim, 1, "residuals is a vector")
+        self.assertAlmostEqual(numpy.mean(residuals ** 2), gonio.residu2(gonio.param), delta=1e-15)
+        self.assertEqual(gonio.covariance.shape, (6, 6), "covariance of the free parameters")
+        self.assertEqual(gonio.param_errors._fields, gonio.nt_param._fields)
+
+    def test_fix_and_bounds(self):
+        """Fixed parameters stay put and `trf` honours the bounds, `lm` falls back on it (#3022)"""
+        start = list(self.START)
+        start[3] = self.TRUTH[3]  # rot1 is right and fixed
+        gonio = self.make_gonio(start)
+        gonio.refine3(fix=["rot1"], method="lm", verbose=False)
+        self.assertEqual(gonio.param[3], self.TRUTH[3], "rot1 is fixed")
+        self.assertLess(gonio.residu2(gonio.param), 1e-12, "chi2 with a fixed parameter")
+        self.assertEqual(gonio.covariance.shape, (5, 5), "covariance of the free parameters")
+        self.assertTrue(numpy.isnan(gonio.param_errors.rot1), "no uncertainty on a fixed parameter")
+
+        for method in ("trf", "lm"):
+            gonio = self.make_gonio(self.START)
+            gonio.set_bounds("dist", 0.2, 0.3)
+            gonio.refine3(method=method, verbose=False)
+            self.assertLess(gonio.residu2(gonio.param), 1e-12, f"chi2 with bounds, {method}")
+            self.assertAlmostEqual(gonio.param[0], self.TRUTH[0], delta=1e-5, msg=f"dist with bounds, {method}")
+        gonio = self.make_gonio(self.START)
+        gonio.set_bounds("dist", 0.255, 0.27)  # the truth is out of bounds
+        gonio.refine3(method="trf", verbose=False)
+        self.assertGreaterEqual(gonio.param[0], 0.255 - 1e-12, "lower bound is respected")
+
+    def test_failed_refinement_keeps_errors(self):
+        """A refinement which does not improve keeps param, covariance and errors; slsqp invalidates them (#3022)"""
+        gonio = self.make_gonio(self.START)
+        gonio.refine3(method="lm", verbose=False)
+        param, covariance, errors = list(gonio.param), gonio.covariance.copy(), gonio.param_errors
+        gonio.refine3(method="lm", verbose=False)  # already at the minimum: no improvement
+        self.assertEqual(list(gonio.param), param, "param unchanged")
+        numpy.testing.assert_array_equal(gonio.covariance, covariance)
+        self.assertEqual(gonio.param_errors, errors)
+        gonio.param = list(self.START)
+        gonio.refine3(method="slsqp", verbose=False, maxiter=3)
+        self.assertIsNone(gonio.covariance, "covariance is stale after slsqp")
+        self.assertIsNone(gonio.param_errors, "errors are stale after slsqp")
+
+    def test_param_errors(self):
+        """Uncertainties agree with the scatter over 12 noise realisations: a factor 2 error would show (#3022)"""
+        rng = UtilsTest.get_rng()
+        gonio = self.make_gonio(self.TRUTH)
+        exact = [numpy.array(sg.geometry_refinement.data) for sg in gonio.single_geometries.values()]
+        results, errors = [], []
+        for _ in range(12):
+            for sg, data in zip(gonio.single_geometries.values(), exact):
+                noisy = data.copy()
+                noisy[:, :2] += rng.normal(0, 0.2, (len(data), 2))
+                sg.geometry_refinement.data = noisy
+            gonio.param = list(self.TRUTH)
+            gonio.refine3(method="lm", verbose=False)
+            results.append(gonio.param)
+            errors.append(gonio.param_errors)
+        scatter = numpy.std(results, axis=0, ddof=1)
+        ratio = numpy.mean(errors, axis=0) / scatter
+        self.assertTrue(0.6 < numpy.median(ratio) < 1.5, f"median of error/scatter: {ratio}")
+        self.assertTrue(numpy.all((ratio > 0.3) & (ratio < 2.5)), f"error/scatter: {ratio}")
+
+
 def suite():
     loader = unittest.defaultTestLoader.loadTestsFromTestCase
     testsuite = unittest.TestSuite()
     testsuite.addTest(loader(TestTranslation))
+    testsuite.addTest(loader(TestExtractControlPoints))
+    testsuite.addTest(loader(TestLeastSquaresRefinement))
     return testsuite
 
 

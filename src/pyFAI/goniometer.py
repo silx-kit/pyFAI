@@ -33,7 +33,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "24/08/2026"
+__date__ = "16/12/2026"
 __status__ = "development"
 __docformat__ = 'restructuredtext'
 
@@ -44,7 +44,7 @@ from pathlib import Path
 from collections import OrderedDict, namedtuple
 
 import numpy
-from scipy.optimize import minimize
+from scipy.optimize import least_squares, minimize
 from silx.image import marchingsquares
 
 from .control_points import ControlPoints
@@ -59,6 +59,7 @@ from .multi_geometry import MultiGeometry
 from .units import CHI_RAD, TTH_RAD, CONST_hc, CONST_q
 from .utils import StringTypes
 from .utils.decorators import deprecated
+from .utils.mathutil import ThreadLocalNumExpr
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +68,9 @@ try:
 except ImportError:
     logger.debug("Backtrace", exc_info=True)
     numexpr = None
+
+# Solvers of scipy.optimize.least_squares usable for refining a goniometer
+LEAST_SQUARES_METHODS = ("lm", "trf")
 
 # Parameter set used in PyFAI:
 PoniParam = namedtuple("PoniParam", ["dist", "poni1", "poni2", "rot1", "rot2", "rot3"])
@@ -189,7 +193,7 @@ class GeometryTransformation:
             if key in self.variables:
                 raise RuntimeError(f"The keyword `{key}` is already defined, please chose another variable name")
             self.variables[key] = numpy.nan
-        self.codes = OrderedDict(((name, numexpr.NumExpr(expr)) for name, expr in self.expressions.items()))
+        self.codes = OrderedDict(((name, ThreadLocalNumExpr(expr)) for name, expr in self.expressions.items()))
 
     @property
     def dist_expr(self):
@@ -336,7 +340,7 @@ class ExtendedTransformation:
                 raise RuntimeError("The keyword `%s` is already defined, please chose another variable name", key)
             self.variables[key] = numpy.nan
 
-        self.codes = OrderedDict(((name, numexpr.NumExpr(expr)) for name, expr in self.expressions.items()))
+        self.codes = OrderedDict(((name, ThreadLocalNumExpr(expr)) for name, expr in self.expressions.items()))
 
     def __call__(self, param, pos):
         """This makes the class instance behave like a function,
@@ -842,6 +846,9 @@ class GoniometerRefinement(Goniometer):
                 self.bounds = list(bounds)
         self.pos_function = pos_function
         self.fit_wavelength = "wavelength" in self.trans_function.codes
+        # Set by the lm/trf refinement, reset to None when another refinement changes `param`
+        self.covariance = None  # covariance matrix of the free parameters
+        self.param_errors = None  # standard deviation of the parameters (NaN when fixed), same layout as `param`
 
     def new_geometry(self, label, image=None, metadata=None, control_points=None,
                      calibrant=None, geometry=None):
@@ -873,20 +880,39 @@ class GoniometerRefinement(Goniometer):
         geometry_list = ", ".join(self.single_geometries.keys())
         return f"{name} with {count} geometries labeled: {geometry_list}."
 
+    def residuals(self, param, free=None, const=None, weighted=False):
+        """Vector of the residuals: the difference (in radians) between the 2theta
+        angle of every control point and the one of its ring, for all `SingleGeometry`.
+
+        :param param: parameter vector of the goniometer, or only the free ones when `free` is provided
+        :param free: names of the free parameters, same size as `param` (optional)
+        :param const: dict with the constant (non-fitted) parameters, mandatory when `free` is provided
+        :param weighted: weighting by the uncertainty of the control points. Not available yet.
+        :return: 1D numpy array, the concatenation of the residuals of all geometries
+        """
+        if weighted:
+            raise NotImplementedError("Control points have no uncertainty yet: weighted residuals are not available")
+        if free is not None:
+            param = self.calc_param3(param, free, const)
+        out = []
+        for single in self.single_geometries.values():
+            refinement = single.geometry_refinement
+            if (refinement is not None) and (len(refinement.data) >= 1):
+                motor_pos = single.get_position()
+                single_param = self.trans_function(param, motor_pos)._asdict()
+                pyFAI_param = [single_param.get(name, 0.0)
+                               for name in ["dist", "poni1", "poni2", "rot1", "rot2", "rot3"]]
+                pyFAI_param.append(single_param.get("wavelength", self.wavelength) * 1e10)
+                data = refinement.data
+                out.append(refinement.residu1_wavelength(pyFAI_param, data[:, 0], data[:, 1], data[:, 2]))
+        if out:
+            return numpy.concatenate(out)
+        return numpy.empty(0, dtype=numpy.float64)
+
     def residu2(self, param):
         "Actually performs the calculation of the average of the error squared"
-        sumsquare = 0.0
-        npt = 0
-        for single in self.single_geometries.values():
-            motor_pos = single.get_position()
-            single_param = self.trans_function(param, motor_pos)._asdict()
-            pyFAI_param = [single_param.get(name, 0.0)
-                           for name in ["dist", "poni1", "poni2", "rot1", "rot2", "rot3"]]
-            pyFAI_param.append(single_param.get("wavelength", self.wavelength) * 1e10)
-            if (single.geometry_refinement is not None) and (len(single.geometry_refinement.data) >= 1):
-                sumsquare += single.geometry_refinement.chi2_wavelength(pyFAI_param)
-                npt += single.geometry_refinement.data.shape[0]
-        return sumsquare / max(npt, 1)
+        res = self.residuals(param)
+        return numpy.dot(res, res) / max(res.size, 1)
 
     def calc_param3(self, fit_param, free, const):
         """Function that calculate the param vector
@@ -913,21 +939,8 @@ class GoniometerRefinement(Goniometer):
         :param const: dict with constant (non-fitted) parameters
         :return: cost function value
         """
-        sumsquare = 0.0
-        npt = 0
-
-        param = self.calc_param3(fit_param, free, const)
-
-        for single in self.single_geometries.values():
-            motor_pos = single.get_position()
-            single_param = self.trans_function(param, motor_pos)._asdict()
-            pyFAI_param = [single_param.get(name, 0.0)
-                           for name in ["dist", "poni1", "poni2", "rot1", "rot2", "rot3"]]
-            pyFAI_param.append(single_param.get("wavelength", self.wavelength) * 1e10)
-            if (single.geometry_refinement is not None) and (len(single.geometry_refinement.data) >= 1):
-                sumsquare += single.geometry_refinement.chi2_wavelength(pyFAI_param)
-                npt += single.geometry_refinement.data.shape[0]
-        return sumsquare / max(npt, 1)
+        res = self.residuals(fit_param, free, const)
+        return numpy.dot(res, res) / max(res.size, 1)
 
     def chi2(self, param=None):
         """Calculate the average of the square of the error for a given parameter set
@@ -944,10 +957,13 @@ class GoniometerRefinement(Goniometer):
 
         Nota: When upper and lower bounds are equal, the jacobian gets NaN since scipy 1.5.
 
-        :param method: name of the minimizer
+        :param method: name of the minimizer, or "lm"/"trf" for least-squares (see `refine3`)
         :param options: options for the minimizer
         :return: refined set of parameter
         """
+        if method.lower() in LEAST_SQUARES_METHODS:
+            self.refine3(fix=None, method=method, **options)
+            return self.param
         if method.lower() in ["simplex", "nelder-mead"]:
             method = "Nelder-Mead"
             bounds = None
@@ -981,6 +997,7 @@ class GoniometerRefinement(Goniometer):
             else:
                 print(f"maxdelta on: {i} {self.param[i]} --> {newparam[i]}")
             self.param = newparam
+            self.covariance = self.param_errors = None  # no longer valid
             # update wavelength after successful optimization: not easy
             # if self.fit_wavelength:
             #     self.wavelength = self.
@@ -996,9 +1013,15 @@ class GoniometerRefinement(Goniometer):
         """Geometry refinement tool
 
         :param fixed: list of parameters to be fixed (others are left free for refinement)
-        :param method: name of the minimizer
+        :param method: name of the minimizer: any method of `scipy.optimize.minimize`
+            (cost function: mean squared error), or the least-squares solvers of
+            `scipy.optimize.least_squares` working on the vector of residuals:
+            "lm" (Levenberg-Marquardt, no bounds: "trf" is used instead, with a warning, when
+            some bound is finite) and "trf" (Trust Region Reflective, honours the bounds).
+            Those two also set `self.covariance` and `self.param_errors`.
+        :param verbose: print the progress and the most correlated parameters
         :param options: options for the minimizer
-        :return: refined set of parameter
+        :return: value of the cost function (mean squared error)
         """
         if method.lower() in ["simplex", "nelder-mead"]:
             method = "Nelder-Mead"
@@ -1036,6 +1059,10 @@ class GoniometerRefinement(Goniometer):
             print(f"Free parameters: {free}\nFixed: {const}")
         old_delta_theta2 = self.residu3(param, free, const)
 
+        if method.lower() in LEAST_SQUARES_METHODS:
+            return self._refine_least_squares(param, free, const, bounds, old_delta_theta2,
+                                              method=method.lower(), verbose=verbose, **options)
+
         res = minimize(self.residu3, param, method=method,
                        args=(free, const),
                        bounds=bounds, tol=1e-12,
@@ -1053,9 +1080,86 @@ class GoniometerRefinement(Goniometer):
                 print(f"maxdelta on {free[i]}: {param[i]} --> {res.x[i]} ")
 
             self.param = self.calc_param3(res.x, free, const)
+            self.covariance = self.param_errors = None  # no longer valid
             return new_delta_theta2
         else:
             return old_delta_theta2
+
+    def _refine_least_squares(self, param, free, const, bounds, old_delta_theta2,
+                              method="lm", verbose=True, **options):
+        """Least-squares refinement of the free parameters, on the vector of residuals.
+
+        The result is kept only if the cost function decreases. Sets `self.covariance`
+        (free parameters only) and `self.param_errors`:
+        cov = inv(J.T J) * chi2 / (N - n_free)
+
+        :param param: starting values of the free parameters
+        :param free: names of the free parameters
+        :param const: dict with constant (non-fitted) parameters
+        :param bounds: list of (min, max) for each free parameter, None for no bound
+        :param old_delta_theta2: value of the cost function at the starting point
+        :param method: "lm" or "trf"
+        :param verbose: print the progress and the most correlated parameters
+        :param options: keyword arguments for `scipy.optimize.least_squares`
+        :return: value of the cost function (mean squared error)
+        """
+        lower = numpy.array([-numpy.inf if b[0] is None else b[0] for b in bounds], dtype=numpy.float64)
+        upper = numpy.array([numpy.inf if b[1] is None else b[1] for b in bounds], dtype=numpy.float64)
+        finite_bounds = bool(numpy.isfinite(lower).any() or numpy.isfinite(upper).any())
+        if method == "lm" and finite_bounds:
+            logger.warning("Method 'lm' does not support bounds, using 'trf' instead")
+            method = "trf"
+        kwargs = {"x_scale": "jac", "xtol": 1e-14, "ftol": 1e-14}
+        if "tol" in options:
+            kwargs["xtol"] = kwargs["ftol"] = options.pop("tol")
+        kwargs.update(options)
+        if method == "trf":
+            kwargs["bounds"] = (lower, upper)
+        res = least_squares(self.residuals, param, method=method, args=(free, const), **kwargs)
+        new_delta_theta2 = self.residu3(res.x, free, const)
+        if verbose:
+            print(f"Least squares ({method}) {old_delta_theta2} --> {new_delta_theta2}")
+
+        if new_delta_theta2 >= old_delta_theta2:
+            return old_delta_theta2
+
+        if verbose:
+            i = abs(param - res.x).argmax()
+            print(f"maxdelta on {free[i]}: {param[i]} --> {res.x[i]} ")
+        self.param = self.calc_param3(res.x, free, const)
+
+        # Covariance of the free parameters
+        npt, nfree = res.fun.size, res.x.size
+        jtj = numpy.dot(res.jac.T, res.jac)
+        try:
+            inverse = numpy.linalg.inv(jtj)
+        except numpy.linalg.LinAlgError:
+            inverse = numpy.linalg.pinv(jtj)
+        if npt > nfree:
+            self.covariance = inverse * numpy.dot(res.fun, res.fun) / (npt - nfree)
+        else:
+            self.covariance = numpy.full_like(inverse, numpy.nan)
+        sigma = numpy.sqrt(numpy.diag(self.covariance))
+        errors = [sigma[free.index(name)] if name in free else numpy.nan
+                  for name in self.nt_param._fields]
+        self.param_errors = self.nt_param(*errors)
+        if verbose:
+            self._print_correlations(free, sigma)
+        return new_delta_theta2
+
+    def _print_correlations(self, free, sigma, count=5):
+        """Print the most correlated pairs of free parameters (degenerated parametrisation if close to 1)
+
+        :param free: names of the free parameters
+        :param sigma: standard deviation of the free parameters
+        :param count: number of pairs to print
+        """
+        with numpy.errstate(divide="ignore", invalid="ignore"):
+            corr = self.covariance / numpy.outer(sigma, sigma)
+        pairs = [(abs(corr[i, j]), free[i], free[j]) for i in range(len(free)) for j in range(i)
+                 if numpy.isfinite(corr[i, j])]
+        for value, name1, name2 in sorted(pairs, reverse=True)[:count]:
+            print(f"Correlation {name1} - {name2}: {value:.4f}")
 
     def set_bounds(self, name, mini=None, maxi=None):
         """Redefines the bounds for the refinement
