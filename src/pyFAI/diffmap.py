@@ -63,6 +63,23 @@ from .utils.decorators import deprecated, deprecated_warning
 from .worker import Worker
 
 logger = logging.getLogger(__name__)
+
+
+def url_path(url):
+    """Path of a file given either as a plain path or as an URL (`fabio:///data/mask.edf?slice=1`)
+
+    `urlparse` takes the drive letter of a Windows path (`C:\\data\\image.edf`) for an URL scheme
+    and drops it: such paths are returned unchanged.
+
+    :param str url: path or URL
+    :return: path of the file
+    """
+    parsed = urlparse(url)
+    if len(parsed.scheme) == 1:
+        return url
+    return parsed.path
+
+
 Position = collections.namedtuple('Position', 'index slow fast')
 
 
@@ -267,9 +284,9 @@ If the number of files is too large, use double quotes like "*.edf" """
 
         #dark & flat are managed in the WorkerConfig
         if options.dark:
-            dark_files = [os.path.abspath(urlparse(f).path)
+            dark_files = [os.path.abspath(url_path(f))
                           for f in options.dark.split(",")
-                          if os.path.isfile(urlparse(f).path)]
+                          if os.path.isfile(url_path(f))]
             if dark_files:
                 self.dark = dark_files
                 ai.dark_current_image = dark_files
@@ -277,9 +294,9 @@ If the number of files is too large, use double quotes like "*.edf" """
                 raise RuntimeError("No such dark files")
 
         if options.flat:
-            flat_files = [os.path.abspath(urlparse(f).path)
+            flat_files = [os.path.abspath(url_path(f))
                           for f in options.flat.split(",")
-                          if os.path.isfile(urlparse(f).path)]
+                          if os.path.isfile(url_path(f))]
             if flat_files:
                 self.flat = flat_files
                 ai.flat_field_image = flat_files
@@ -304,7 +321,7 @@ If the number of files is too large, use double quotes like "*.edf" """
             ai.method = tuple(method)
 
         for fn in args:
-            f = urlparse(fn).path
+            f = url_path(fn)
             if os.path.isfile(f) and f.endswith(options.extension):
                 self.inputfiles.append(os.path.abspath(f))
             elif os.path.isdir(f):
@@ -316,23 +333,19 @@ If the number of files is too large, use double quotes like "*.edf" """
         self.inputfiles.sort(key=self.to_tuple)
         config.input_data = ListDataSet.from_serialized((i, None) for i in self.inputfiles)
 
-        if options.mask:
-            urlmask = urlparse(options.mask)
-        elif ai.mask_file:
-            urlmask = urlparse(ai.mask_file)
-        else:
-            urlmask = urlparse("")
-        if "::" in  urlmask.path:
-            mask_filename, idx = urlmask.path.split("::", 1)
-            mask_filename = os.path.abspath(mask_filename)
-            urlmask = urlparse(f"fabio://{mask_filename}?slice={idx}")
+        mask = options.mask or ai.mask_file or ""
+        mask_path = url_path(mask)
+        if "::" in mask_path:
+            mask_filename, idx = mask_path.split("::", 1)
+            mask_path = os.path.abspath(mask_filename)
+            mask = f"fabio://{mask_path}?slice={idx}"
 
-        if os.path.isfile(urlmask.path):
-            logger.info(f"Reading Mask file from: {urlmask.path}")
-            self.mask = urlmask.geturl()
+        if os.path.isfile(mask_path):
+            logger.info(f"Reading Mask file from: {mask_path}")
+            self.mask = mask
             ai.mask_file = self.mask
         else:
-            logger.warning(f"No such mask file {urlmask.path}")
+            logger.warning(f"No such mask file {mask_path}")
         if options.poni:
             if os.path.isfile(options.poni):
                 logger.info(f"Reading PONI file from: {options.poni}")

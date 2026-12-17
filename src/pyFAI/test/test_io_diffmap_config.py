@@ -45,7 +45,7 @@ import h5py
 import numpy
 
 from ..app import diff_map
-from ..diffmap import DiffMap
+from ..diffmap import DiffMap, url_path
 from ..integrator.azimuthal import AzimuthalIntegrator
 from ..io.diffmap_config import (
     CURRENT_VERSION,
@@ -317,6 +317,19 @@ class TestDiffMapChunksize(unittest.TestCase):
             self.assertEqual(h5["entry_0000/pyFAI/result/intensity"].shape, (3, 3, 50))
 
 
+class TestUrlPath(unittest.TestCase):
+    """Input files of diff_map given as paths or URLs"""
+
+    def test_url_path(self):
+        for url, path in (("/data/image.edf", "/data/image.edf"),
+                          ("image.edf", "image.edf"),
+                          ("fabio:///data/mask.edf?slice=1", "/data/mask.edf"),
+                          ("file:///data/image.edf", "/data/image.edf"),
+                          ("C:\\data\\image.edf", "C:\\data\\image.edf"),
+                          ("D:/data/image.edf", "D:/data/image.edf")):
+            self.assertEqual(url_path(url), path, url)
+
+
 class TestListDataSet(unittest.TestCase):
     """Test ListDataSet serialization
     """
@@ -361,6 +374,7 @@ def suite():
     testsuite = unittest.TestSuite()
     testsuite.addTest(loader(TestDiffmapConfig))
     testsuite.addTest(loader(TestDiffMapChunksize))
+    testsuite.addTest(loader(TestUrlPath))
     testsuite.addTest(loader(TestListDataSet))
     testsuite.addTest(loader(TestParseBliss))
     return testsuite

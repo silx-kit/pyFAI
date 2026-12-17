@@ -24,6 +24,8 @@ Change-log of versions
 
 - Bug fixes:
 
+  * `diff_map` and `diff_tomo` accept absolute Windows paths (with a drive letter) for input files, dark, flat and mask: the drive letter was taken for an URL scheme and dropped
+  * `pyFAI-integrate --format hdf5|nxs` is honoured in shell mode and takes precedence over the extension of `--output`
   * `integrate2d` now records `has_solidangle_correction` in its result, like `integrate1d`
   * `HDF5Writer`: errors appearing after the first frames are aligned on the intensity stack,
     and the mapping mode (`fast_scan_width`) stores the intensity instead of the whole input
