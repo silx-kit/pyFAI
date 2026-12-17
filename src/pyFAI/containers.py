@@ -29,7 +29,7 @@ __authors__ = ["Valentin Valls", "Jérôme Kieffer"]
 __contact__ = "valentin.valls@esrf.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "30/09/2026"
+__date__ = "04/12/2026"
 __status__ = "development"
 
 import collections
@@ -47,6 +47,7 @@ from numpy.typing import ArrayLike
 
 from .utils.dataclasses import case_insensitive_dataclass, dataclass  # noqa
 from .utils.decorators import deprecated_warning
+from .utils.mathutil import ThreadLocalNumExpr
 
 logger = logging.getLogger(__name__)
 
@@ -207,6 +208,63 @@ class ImmutableDict(collections.abc.Mapping):
     def __iter__(self):
         yield from self.__named_tuple._fields
 
+    def __contains__(self, key):
+        return key in self.__named_tuple._fields
+
+
+_SAC_WARNED = set()  # deprecated SolidAngleCorrection already reported: warn only once
+
+
+class SolidAngleCorrection(IntEnum):
+    """Kind of solid-angle correction applied by the integrators (`correctSolidAngle`)
+
+    Historically, `correctSolidAngle` was a boolean or the power of cos(incidence), hence the values:
+
+    * OFF: no correction
+    * DEPRECATED: cos(incidence)¹, a historical mistake, kept for backward compatibility
+    * UNUSED: cos(incidence)², kept for backward compatibility
+    * RELATIVE: cos(incidence)³, the solid angle of the PONI is 1 (behavior of `True`)
+    * ABSOLUTE: RELATIVE multiplied by pix1*pix2/dist², to compare setups with different distances
+    """
+    OFF = 0
+    DEPRECATED = 1
+    UNUSED = 2
+    RELATIVE = 3
+    ABSOLUTE = 4
+
+    @property
+    def order(self) -> int:
+        """Power of cos(incidence) used by the engines: ABSOLUTE is RELATIVE, scaled after integration"""
+        return min(self.value, 3)
+
+    @classmethod
+    def parse(cls, value):
+        """Convert None/bool/int/str (case-insensitive name, or its start) into a SolidAngleCorrection
+
+        :param value: None, bool, int, str or SolidAngleCorrection
+        :return: SolidAngleCorrection (None and False give OFF, True gives RELATIVE, integers are the historical power of cos)
+        """
+        if value is None:
+            return cls.OFF
+        if isinstance(value, cls):
+            res = value
+        elif isinstance(value, (bool, numpy.bool_)):
+            res = cls.RELATIVE if value else cls.OFF
+        elif isinstance(value, str):
+            name = value.strip().upper()
+            for k, v in cls.__members__.items():
+                if name and k.startswith(name):
+                    res = v
+                    break
+            else:
+                raise ValueError(f"Unknown solid-angle correction '{value}', expected one of {list(cls.__members__)}")
+        else:
+            res = cls(int(value))
+        if res in (cls.DEPRECATED, cls.UNUSED) and res not in _SAC_WARNED:
+            _SAC_WARNED.add(res)
+            logger.warning("Solid-angle correction %s is deprecated, use RELATIVE (cos³) or ABSOLUTE", res.name)
+        return res
+
 
 class ErrorModel(IntEnum):
     NO = 0
@@ -306,10 +364,10 @@ class IntegrateResult(_CopyableTuple):
         "_radial_range",
         "_azimuth_range",
     }
-    # Those expression are used to calculated mean, std and sem
-    EXPR_AVG = numexpr.NumExpr("where(sum_normalization == 0.0, dummy, sum_signal/sum_normalization)")
-    EXPR_STD = numexpr.NumExpr("where(sum_normalization2 == 0.0, dummy, sqrt(sum_variance/sum_normalization2))")
-    EXPR_SEM = numexpr.NumExpr("where(sum_normalization == 0.0, dummy, sqrt(sum_variance)/sum_normalization)")
+    # Those expression are used to calculated mean, std and sem, compiled once per thread (#3003)
+    EXPR_AVG = ThreadLocalNumExpr("where(sum_normalization == 0.0, dummy, sum_signal/sum_normalization)")
+    EXPR_STD = ThreadLocalNumExpr("where(sum_normalization2 == 0.0, dummy, sqrt(sum_variance/sum_normalization2))")
+    EXPR_SEM = ThreadLocalNumExpr("where(sum_normalization == 0.0, dummy, sqrt(sum_variance)/sum_normalization)")
 
     def __init__(self):
         self._sum_signal = None  # sum of signal
@@ -445,7 +503,8 @@ class IntegrateResult(_CopyableTuple):
                           **kwargs, out=self._sem)
             self.EXPR_STD(*(matching[key] for key in self.EXPR_STD.input_names),
                           **kwargs, out=self._std)
-            self.sigma[...] = self._sem
+            if self.sigma is not None:  # absent when the variance is null, e.g. median filter without error model
+                self.sigma[...] = self._sem
         return self
 
     def renormalize(self, value:float, copy=True):
@@ -803,26 +862,32 @@ class IntegrateResult(_CopyableTuple):
         """Set the value for masked/invalid/empty bins"""
         self._dummy = value
 
-    def _post_integrate_log(self):
+    def linearize_radial(self):
         """Re-linearize the radial dimension of the result
 
-        :return: IntegrateResult with the same date but a linearized radial dimension
+        The unit must provide `linear_unit` and `linearize_formula` in its `extra_parameters`
+        (logarithmic and arcsinh units). The formula is also applied to the radial range.
 
-        TODO: check the ranges are propagated accordingly !
+        :return: IntegrateResult with the same data but a linearized radial dimension
         """
         log_unit = self.unit
-        if "linear_unit" not in log_unit.extra_parameters:
+        extra = log_unit.extra_parameters
+        if "linear_unit" not in extra or "linearize_formula" not in extra:
             raise RuntimeError("Cannot linearize the result, the unit is not a logarithmic unit")
 
-        lin_unit = log_unit.extra_parameters["linear_unit"]
-        ldict = {"radial": self.radial}
-        ldict.update(log_unit.extra_parameters)
-        radial_linear = numexpr.evaluate(log_unit.extra_parameters.get("linearize_formula"),
-                                        local_dict=ldict)
+        def linearize(values):
+            ldict = {"radial": numpy.asarray(values, dtype=numpy.float64)}
+            ldict.update(extra)
+            return numexpr.evaluate(extra["linearize_formula"], local_dict=ldict)
+
         result = deepcopy(self)
-        result.radial[...] = radial_linear
-        result._set_unit(lin_unit)
+        result.radial[...] = linearize(self.radial)
+        if self._radial_range is not None:
+            result._radial_range = tuple(float(i) for i in linearize(self._radial_range))
+        result._set_unit(extra["linear_unit"])
         return result
+
+    _post_integrate_log = linearize_radial
 
     @property
     def radial_range(self):

@@ -1,5 +1,6 @@
-# This workflow will install Python dependencies, run tests and lint with a variety of Python versions
-# For more information see: https://help.github.com/actions/language-and-framework-guides/using-python-with-github-actions
+# Build, lint and test pyFAI: one Python version per platform/architecture,
+# so that each (version, OS, architecture) combination is covered once.
+# This replaces the former AppVeyor (Windows) and the Python x Linux matrix.
 
 name: Python package
 
@@ -11,11 +12,46 @@ on:
 
 jobs:
   build:
-
-    runs-on: ubuntu-latest
+    name: Python ${{ matrix.python-version }} on ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
     strategy:
+      # Let every platform report, whatever the others do
+      fail-fast: false
       matrix:
-        python-version: ['3.10', '3.11', '3.12', '3.13', '3.14']
+        include:
+          - name: linux-amd64
+            os: ubuntu-latest
+            python-version: "3.11"
+            lint: true # platform independent: once is enough
+          - name: windows-amd64
+            os: windows-latest
+            python-version: "3.12"
+            # not bash: Git's link.exe (in /usr/bin) would shadow the MSVC linker
+            shell: pwsh
+            build-args: "-C setup-args=-Duse_openmp=disabled"
+          - name: linux-arm64
+            os: ubuntu-24.04-arm
+            python-version: "3.13"
+          - name: macos-arm64
+            os: macos-latest
+            python-version: "3.14"
+          - name: linux-amd64
+            os: ubuntu-latest
+            python-version: "3.15"
+            # h5py (and others) have no wheel for 3.15 yet: may fail without invalidating the rest
+            experimental: true
+    continue-on-error: ${{ matrix.experimental == true }}
+    defaults:
+      run:
+        shell: ${{ matrix.shell || 'bash' }}
+    env:
+      PYTHONUTF8: "1"       # Windows: avoid UnicodeEncodeError on redirected stdout
+      WITH_QT_TEST: "False" # skip GUI tests
+      WITH_GL_TEST: "False" # disable tests using OpenGL
+      # No libHDF5 on the runners: never build h5py from source, use wheels only
+      # (env variables apply to every pip call, incl. ci/install_pyopencl.sh)
+      PIP_ONLY_BINARY: "h5py"
+      PIP_PREFER_BINARY: "1"
 
     steps:
     - uses: actions/checkout@v4
@@ -23,27 +59,37 @@ jobs:
       uses: actions/setup-python@v5
       with:
         python-version: ${{ matrix.python-version }}
+        cache: pip
+        cache-dependency-path: ci/requirements_gh.txt
+    - name: Set up MSVC
+      if: runner.os == 'Windows'
+      uses: ilammy/msvc-dev-cmd@v1
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        python -m pip install meson-python ninja build wheel
-        python -m pip install flake8
-        if [ -f ci/requirements_gh.txt ]; then pip install -r ci/requirements_gh.txt; fi
-        if [ -f ci/install_pyopencl.sh ]; then bash ci/install_pyopencl.sh ; fi
-        #if [ -f ci/intel_opencl_icd.sh ]; then source ci/intel_opencl_icd.sh ; fi
+        python -m pip install meson-python ninja build wheel flake8
+        pip install -r ci/requirements_gh.txt
+    - name: Install Intel OpenCL (linux-amd64 only)
+      if: runner.os == 'Linux' && runner.arch == 'X64'
+      run: bash ci/install_pyopencl.sh
     - name: Build package
-      run: |
-        python -m build
+      run: python -m build ${{ matrix.build-args }}
     - name: Lint with flake8
+      if: matrix.lint
       run: |
         # stop the build if there are Python syntax errors or undefined names
         flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics --exclude=sandbox,third_party,plugins,doc,build
         # exit-zero treats all errors as warnings. The GitHub editor is 127 chars wide
         flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics --exclude=sandbox,third_party,plugins,doc,build
-    - name: Run tests
+    - name: Run tests (with OpenCL)
+      if: runner.os == 'Linux' && runner.arch == 'X64'
       run: |
         export OCL_ICD_VENDORS=$(pwd)/intel_opencl_icd/vendors
-        env |grep ICD
-        python3 -c "import pyopencl; print(pyopencl.get_platforms())"
-        python3 -c "import silx.opencl; print(silx.opencl.ocl)"
+        python -c "import pyopencl; print(pyopencl.get_platforms())"
+        python -c "import silx.opencl; print(silx.opencl.ocl)"
         python run_pytest.py
+    - name: Run tests (without OpenCL)
+      if: runner.os != 'Linux' || runner.arch != 'X64'
+      env:
+        PYFAI_OPENCL: "False" # no GPU/ICD on these runners
+      run: python run_pytest.py

@@ -36,7 +36,7 @@ __authors__ = ["Picca Frédéric-Emmanuel", "Jérôme Kieffer", "Edgar Gutierrez
 __contact__ = "picca@synchrotron-soleil.fr"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "24/08/2026"
+__date__ = "04/12/2026"
 __status__ = "production"
 __docformat__ = "restructuredtext"
 
@@ -52,6 +52,7 @@ from scipy.spatial.transform import Rotation
 
 from .containers import ImmutableDict
 from .utils.decorators import deprecated
+from .utils.mathutil import ThreadLocalNumExpr
 
 logger = logging.getLogger(__name__)
 TWO_PI = 2 * PI
@@ -141,7 +142,7 @@ class Unit:
         if (numexpr is not None) and isinstance(formula, str):
             res = numexpr.necompiler.getExprNames(formula, context={})
             signature = [(key, numpy.float64) for key in res[0]]
-            ne_formula = numexpr.NumExpr(formula, signature)
+            ne_formula = ThreadLocalNumExpr(formula, signature)
 
             def ne_equation(x, y, z=None, wavelength=None, ne_formula=ne_formula):
                 ldict = {"π": PI,
@@ -294,7 +295,7 @@ class UnitFiber(Unit):
                 (key, numpy.float64) for key in "xyzλπηχ" if key in self.formula
             ]
 
-            ne_formula = numexpr.NumExpr(self.formula, signature)
+            ne_formula = ThreadLocalNumExpr(self.formula, signature)
 
             def ne_equation(
                 x,
@@ -1249,6 +1250,8 @@ register_radial_unit(
     short_name="log10(q.m)",
     unit_symbol="?",
     positive=False,
+    extra_parameters={"linear_unit": RADIAL_UNITS["q_nm^-1"],
+                      "linearize_formula": "1e-9 * 10**radial"},
 )
 
 register_radial_unit(
@@ -1260,6 +1263,8 @@ register_radial_unit(
     short_name="log(q.nm)",
     unit_symbol="?",
     positive=False,
+    extra_parameters={"linear_unit": RADIAL_UNITS["q_nm^-1"],
+                      "linearize_formula": "exp(radial)"},
 )
 
 register_radial_unit(
@@ -1271,6 +1276,8 @@ register_radial_unit(
     short_name="log(1+q.nm)",
     unit_symbol="?",
     positive=True,
+    extra_parameters={"linear_unit": RADIAL_UNITS["q_nm^-1"],
+                      "linearize_formula": "expm1(radial)"},
 )
 
 register_radial_unit(
@@ -1282,6 +1289,8 @@ register_radial_unit(
     short_name=r"log(1+q.\AA)",
     unit_symbol="?",
     positive=True,
+    extra_parameters={"linear_unit": RADIAL_UNITS["q_A^-1"],
+                      "linearize_formula": "expm1(radial)"},
 )
 
 register_radial_unit(
@@ -1293,6 +1302,8 @@ register_radial_unit(
     short_name="arcsinh(q.nm)",
     unit_symbol="?",
     positive=True,
+    extra_parameters={"linear_unit": RADIAL_UNITS["q_nm^-1"],
+                      "linearize_formula": "sinh(radial)"},
 )
 
 register_radial_unit(
@@ -1304,6 +1315,8 @@ register_radial_unit(
     short_name=r"arcsinh(q.\AA)",
     unit_symbol="?",
     positive=True,
+    extra_parameters={"linear_unit": RADIAL_UNITS["q_A^-1"],
+                      "linearize_formula": "sinh(radial)"},
 )
 
 register_radial_unit(

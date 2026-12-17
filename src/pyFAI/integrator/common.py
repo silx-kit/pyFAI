@@ -29,7 +29,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "02/11/2026"
+__date__ = "04/12/2026"
 __status__ = "stable"
 __docformat__ = 'restructuredtext'
 
@@ -40,7 +40,7 @@ from math import log10, pi
 import numpy
 
 from .. import units
-from ..containers import ErrorModel, Integrate1dResult, Integrate2dResult
+from ..containers import ErrorModel, Integrate1dResult, Integrate2dResult, SolidAngleCorrection
 from ..engines import Engine
 from ..geometry import Geometry
 from ..io.integration_writer import DefaultAiWriter, save_integrate_result
@@ -374,16 +374,60 @@ class Integrator(Geometry):
             has_flat = "provided"
         return flat, has_flat
 
-    def _normalize_solidangle(self, shape:tuple, correctSolidAngle:bool=True, with_checksum:bool=False) -> tuple:
+    def _apply_absolute_solidangle(self, result, correctSolidAngle) -> None:
+        """Convert, in place, a result integrated with the relative solid angle into the absolute one
+
+        The absolute solid angle is the relative one multiplied by the constant pix1*pix2/dist²:
+        the scaling is done on the result, once integrated, the normalization factor is left untouched.
+        Only the accumulators (sums of normalization and of normalization squared) are scaled,
+        the container then recalculates intensity, sigma, sem and std from them.
+
+        :param result: Integrate1dResult or Integrate2dResult, modified in place
+        :param correctSolidAngle: SolidAngleCorrection, nothing is done unless it is ABSOLUTE
         """
-        Requests the solid angle array, with/without checksum
+        if SolidAngleCorrection.parse(correctSolidAngle) != SolidAngleCorrection.ABSOLUTE:
+            return
+        factor = self.pixel1 * self.pixel2 / self.dist ** 2
+        result._sum_normalization *= factor
+        if result._sum_normalization2 is not None:
+            result._sum_normalization2 *= factor ** 2
+        result.__recalculate_means__()
+
+    def _normalize_solidangle(self, shape:tuple, correctSolidAngle:SolidAngleCorrection|bool=True, with_checksum:bool=False) -> tuple:
         """
+        Requests the solid angle array (always the relative one), with/without checksum
+        """
+        correctSolidAngle = SolidAngleCorrection.parse(correctSolidAngle)
         if correctSolidAngle:
-            solidangle = self.solidAngleArray(shape, correctSolidAngle)
+            solidangle = self.solidAngleArray(shape, correctSolidAngle.order)
             solidangle_crc = self._cached_array[f"solid_angle#{self._dssa_order}_crc"]
         else:
             solidangle_crc = solidangle = None
         return (solidangle, solidangle_crc)
+
+    def _normalize_absorption(self, shape:tuple, correct_absorption:bool|None=None, absorption:numpy.ndarray|None=None) -> tuple:
+        """
+        Requests the absorption array (efficiency of the sensor) with its checksum.
+
+        :param shape: shape of the image
+        :param correct_absorption: None (default) corrects when the parallax is activated,
+                                   True forces the correction, False disables it.
+        :param absorption: array provided by the user, used as such
+        :return: 2-tuple with the array and its checksum (None, None if not corrected)
+        """
+        if absorption is not None:
+            return (absorption, None)
+        if correct_absorption is None:
+            correct_absorption = self._parallax is not None
+        if not correct_absorption:
+            return (None, None)
+        result = self.sensor_efficiency(shape, with_checksum=True)
+        if result is None:
+            if self._parallax is None:  # correction explicitly requested, else we would not be here
+                logger.warning("Absorption correction requested but the sensor is unknown: "
+                               "enable the parallax or provide the efficiency with set_sensor_efficiency")
+            return (None, None)
+        return result
 
     def _normalize_polarization(self, shape:tuple, polarization_factor:float=None, with_checksum:bool=True) -> tuple:
         """

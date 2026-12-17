@@ -31,13 +31,14 @@ __author__ = "Valentin Valls"
 __contact__ = "valentin.valls@esrf.fr"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "24/02/2026"
+__date__ = "04/12/2026"
 
 import json
 import logging
 import os
 import unittest
 
+from ..containers import SolidAngleCorrection
 from ..io import integration_config, ponifile
 from . import utilstest
 
@@ -214,12 +215,40 @@ class TestRegression(unittest.TestCase):
         self.assertEqual(w.as_dict()["poni"]["detector"], "FReLoN", "PoniFile")
 
 
+class TestSolidAngle(unittest.TestCase):
+    """`correct_solid_angle` of the configuration: bool in older files, SolidAngleCorrection (#3005)"""
+
+    def test_json_round_trip(self):
+        SAC = SolidAngleCorrection
+        # (value given, what is written, what the worker will use)
+        for given, written, used in ((True, True, SAC.RELATIVE), (False, False, SAC.OFF),
+                                     (SAC.RELATIVE, True, SAC.RELATIVE), (SAC.OFF, False, SAC.OFF),
+                                     (SAC.ABSOLUTE, "ABSOLUTE", SAC.ABSOLUTE), ("absolute", "absolute", SAC.ABSOLUTE),
+                                     (4, 4, SAC.ABSOLUTE), (1, 1, SAC.DEPRECATED), (3, 3, SAC.RELATIVE)):
+            config = integration_config.WorkerConfig(correct_solid_angle=given)
+            dico = json.loads(json.dumps(config.as_dict()))
+            self.assertEqual(dico["correct_solid_angle"], written, f"written {given!r}")
+            back = integration_config.WorkerConfig.from_dict(dico)
+            self.assertIs(SAC.parse(back.correct_solid_angle), used, f"read back {given!r}")
+
+    def test_do_solid_angle(self):
+        "the historical alias also accepts the enum"
+        config = integration_config.WorkerConfig()
+        config.do_solid_angle = 4
+        self.assertIs(config.correct_solid_angle, SolidAngleCorrection.ABSOLUTE)
+        config.do_solid_angle = False
+        self.assertIs(config.correct_solid_angle, SolidAngleCorrection.OFF)
+        config.do_solid_angle = None
+        self.assertIsNone(config.correct_solid_angle)
+
+
 def suite():
     loader = unittest.defaultTestLoader.loadTestsFromTestCase
     testsuite = unittest.TestSuite()
     testsuite.addTest(loader(TestIntegrationConfigV1))
     testsuite.addTest(loader(TestIntegrationConfigV2))
     testsuite.addTest(loader(TestRegression))
+    testsuite.addTest(loader(TestSolidAngle))
     return testsuite
 
 

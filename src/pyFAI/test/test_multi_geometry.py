@@ -31,7 +31,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "21/08/2026"
+__date__ = "02/12/2026"
 
 import logging
 import unittest
@@ -39,7 +39,8 @@ import unittest
 import fabio
 import numpy
 
-from ..detectors import Detector
+from ..containers import SolidAngleCorrection
+from ..detectors import Detector, detector_factory
 from ..integrator.azimuthal import AzimuthalIntegrator
 from ..multi_geometry import MultiGeometry
 from .utilstest import UtilsTest
@@ -161,10 +162,30 @@ class TestMultiGeometry(unittest.TestCase):
         self.assertTrue(res2d_ref.azimuthal.min() == res2d_mg.azimuthal.min(), f"Azimuthal minimums of results are different: {res2d_ref.azimuthal.min()} != {res2d_mg.azimuthal.min()}")
         self.assertTrue(res2d_ref.azimuthal.max() == res2d_mg.azimuthal.max(), f"Azimuthal maximums of results are different: {res2d_ref.azimuthal.max()} != {res2d_mg.azimuthal.max()}")
 
+class TestMultiGeometrySolidAngle(unittest.TestCase):
+    """MultiGeometry always works with the absolute solid angle, `True` is converted (#3005)"""
+
+    def test_absolute(self):
+        detector = detector_factory("Pilatus100k")
+        ais = [AzimuthalIntegrator(dist=dist, wavelength=1e-10, detector=detector) for dist in (0.1, 0.2)]
+        mg = MultiGeometry(ais, unit="2th_deg", threadpoolsize=0)
+        data = [UtilsTest.get_rng().random(detector.shape) + 1.0 for _ in ais]
+        kwargs = {"npt": 100, "method": ("no", "histogram", "cython"), "error_model": "poisson"}
+        ref = mg.integrate1d(data, correctSolidAngle=SolidAngleCorrection.ABSOLUTE, **kwargs)
+        for value in (True, 1, 2, "absolute", SolidAngleCorrection.RELATIVE):
+            res = mg.integrate1d(data, correctSolidAngle=value, **kwargs)
+            self.assertTrue(numpy.allclose(res.intensity, ref.intensity), f"{value!r} is absolute")
+            self.assertTrue(numpy.allclose(res.sigma, ref.sigma), f"sigma with {value!r}")
+        off = mg.integrate1d(data, correctSolidAngle=False, **kwargs)
+        self.assertFalse(numpy.allclose(off.intensity, ref.intensity), "no correction differs")
+        self.assertEqual(ref.normalization_factor, off.normalization_factor, "normalization_factor is left alone")
+
+
 def suite():
     testsuite = unittest.TestSuite()
     loader = unittest.defaultTestLoader.loadTestsFromTestCase
     testsuite.addTest(loader(TestMultiGeometry))
+    testsuite.addTest(loader(TestMultiGeometrySolidAngle))
     return testsuite
 
 

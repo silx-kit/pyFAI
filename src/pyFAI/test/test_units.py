@@ -33,10 +33,13 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "10/10/2025"
+__date__ = "24/11/2026"
 
 import copy
 import logging
+import subprocess
+import sys
+import textwrap
 import unittest
 
 import numpy
@@ -83,6 +86,54 @@ class TestUnits(unittest.TestCase):
         self.assertEqual(q0,q1)
         self.assertEqual(q1,q2)
         self.assertEqual(q0,q2)
+
+    def test_bug_3003(self):
+        """#3003: units are shared singletons, their numexpr formula must be usable from several threads.
+
+        Each thread has its own geometry, only the unit is shared. Runs in a subprocess since a
+        heap corruption kills the interpreter.
+        """
+        script = textwrap.dedent("""
+            import threading
+            from pyFAI.detectors import Detector
+            from pyFAI.geometry import Geometry
+
+            def worker():
+                for _ in range(300):
+                    geo = Geometry(dist=0.1, wavelength=1e-10,
+                                   detector=Detector(1e-4, 1e-4, max_shape=(30, 30)))
+                    geo.center_array(unit="q_nm^-1")
+
+            threads = [threading.Thread(target=worker) for _ in range(4)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            """)
+        proc = subprocess.run([sys.executable, "-c", script], env=UtilsTest.get_test_env(),
+                              capture_output=True, text=True, timeout=600)
+        self.assertEqual(proc.returncode, 0, msg=f"#3003: return code {proc.returncode}\n{proc.stderr[-2000:]}")
+
+    def test_linearize_units(self):
+        """#3010: non-linear radial units expose the metadata needed to re-linearize them"""
+        import numexpr
+        from ..geometry import Geometry
+        from ..detectors import Detector
+        geo = Geometry(dist=0.1, wavelength=1e-10,
+                       detector=Detector(1e-4, 1e-4, max_shape=(30, 30)))
+        for name in ('log10(q.m)_None', 'log(q.nm)_None', 'log(1+q.nm)_None', 'log(1+q.A)_None',
+                     'arcsinh(q.nm)_None', 'arcsinh(q.A)_None'):
+            with self.subTest(unit=name):
+                unit = units.to_unit(name)
+                extra = dict(unit.extra_parameters)
+                self.assertIn("linear_unit", extra, f"{name} exposes its linear unit")
+                self.assertIn("linearize_formula", extra, f"{name} exposes its linearization formula")
+                lin_unit = units.to_unit(extra["linear_unit"])
+                ldict = {"radial": geo.center_array(unit=unit)}
+                ldict.update(extra)
+                linear = numexpr.evaluate(extra["linearize_formula"], local_dict=ldict)
+                ref = geo.center_array(unit=lin_unit)
+                self.assertTrue(numpy.allclose(linear, ref, rtol=1e-6), f"{name} re-linearizes to {lin_unit}")
 
 
 def suite():
