@@ -301,6 +301,17 @@ class TestDiffMapChunksize(unittest.TestCase):
                 self.assertEqual(intensity.chunks, chunks)
                 self.assertEqual(intensity.shape[:2], (3, 3))
 
+    def test_chunks_warning(self):
+        "A chunksize not matching the fast axis width (4 frames) is honoured, with a warning"
+        dm = DiffMap(nbpt_fast=4)
+        for chunksize, chunks, warns in ((8, (2, 4, 50), False),
+                                         (2, (1, 2, 50), False),
+                                         (6, (1, 4, 50), True),
+                                         (3, (1, 3, 50), True)):
+            dm.chunksize = chunksize
+            with self.assertLogs("pyFAI.diffmap", level="WARNING") if warns else self.assertNoLogs("pyFAI.diffmap", level="WARNING"):
+                self.assertEqual(dm._get_chunks((50,)), chunks, chunksize)
+
     def test_close_twice(self):
         "process() closes the file: closing again must neither touch closed datasets nor fail"
         output = os.path.join(self.tmpdir, "closed.h5")
