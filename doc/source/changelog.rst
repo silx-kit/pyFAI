@@ -8,33 +8,36 @@ Change-log of versions
 202X.YY
 -------------------
 
-- New features:
+    - New features:
 
-  * `MultiModule.display()` draws the modules of a detector and the displacement of the corners highlighted (#2956)
-  * Median filtering on GPU is 3x faster: the comb sort now spreads over the whole workgroup and sorts (key, index) pairs, in local memory when the bin fits.
-  * `Integrate2dResult.rebin1d()` gains `radial_range` and `azimuth_range`, to extract the pattern of an azimuthal sector out of a single 2D integration (#2961)   * Sensor efficiency (absorption in the sensor volume) is corrected by `integrate1d`/`integrate2d` as soon as the parallax is enabled. This changes the reported intensities with parallax (#2953)
-  * Equations of state of calibrants, in `pyFAI.crystallography.eos`: the d-spacings can be recalculated at the pressure and temperature
-    of the experiment, and a calibrant can be used as pressure gauge or as thermometer (#2371).
-    Models: Vinet, Birch-Murnaghan, Murnaghan, thermal expansion, P-V-T composite, thermal pressure (JCPDS/Dioptas) and (expanded) Mie-Grüneisen-Debye (Dorogokupets & Dewaele, 2007).
-  * Read and write JCPDS (version 4) files, with the equation of state interpreted as in Dioptas, and a set of cards for Au, Pt, Rh, Re, W, Ta, Cu, Al, Fe, Al2O3, NaCl, Ne, Kr and Xe taken from the literature.
-  * `SingleGeometry.extract_cp` (automatic control points extraction) is about twice as fast on large detectors: the search for peaks no longer compares each candidate with all the peaks already found and prepares its candidates faster (#2999)
-  * `Geometry.position_array()` caches the position of the pixel centers (until the geometry changes), shared by all the centers arrays (2theta, chi, q, r...): each extra quantity saves about 0.1 s on a 6 Mpix detector, e.g. the control points extraction of the goniometer tutorial is another 10 to 15 % faster, but the memory used grows by 149 MB per geometry on such a detector. The result is shared: do not modify it in-place (#2999)
-  * Non-linear radial units (`log10(q.m)`, `log(q.nm)`, `log(1+q.nm)`, `log(1+q.A)`, `arcsinh(q.nm)`, `arcsinh(q.A)`) expose their `linear_unit` and `linearize_formula` in `extra_parameters`, and the result of the integration can be re-linearized with the new public `linearize_radial()`, `radial_range` included (#3010)
-  * `correctSolidAngle` of the integrators is now a `SolidAngleCorrection` enum (OFF=0, DEPRECATED=1, UNUSED=2, RELATIVE=3, ABSOLUTE=4: integers 1-3 keep their historical meaning, the power of cos(incidence), and `True` is RELATIVE): the absolute solid angle (`pix1*pix2/dist²`) puts detectors at different distances on the same intensity scale. Available in the worker/JSON configuration (`"correct_solid_angle": "ABSOLUTE"`), saved in Nexus files and always used by `MultiGeometry` (#3005)
-  * `GoniometerRefinement.refine3` gains `method="lm"` and `"trf"` (Levenberg-Marquardt least-squares on the vector of residuals, with `residuals()`, `param_errors` and `covariance`): they converge where SLSQP stalls on correlated geometries (#3022)
-  * New `AzintWriter` saving stacks of 1D or 2D integrated frames following the NeXus application definitions NXazint1d/NXazint2d,
-    used by `pyFAI-integrate -o result.nxs` and `integrate1d/integrate2d(..., filename="result.nxs")` (#2982)
-  * `HDF5Writer` and `AzintWriter` gain `chunksize`, the number of frames per HDF5 chunk (by default as many as fit in 1 MiB):
-    the stacks grow by whole chunks and are trimmed to the frames written at close (#2982)
-  * `pyFAI-integrate` and `diff_map` gain the option `--chunksize` (also `chunksize` in the diff_map configuration) (#2982)
-  * `HDF5Writer` and `AzintWriter` gain `accumulators=False`: when set, `sum_signal`, `sum_variance`, `sum_normalization`,
-    `sum_normalization2` (and `sum_crossed`, once computed) of each frame are stored as float32 stacks compressed with ZFP (lossless)
-    in the NXcollection `accumulators` of the NXdata, also available as `pyFAI-integrate --accumulators` (#2982)
+      * `MultiModule.display()` draws the modules of a detector and the displacement of the corners highlighted (#2956)
+      * Median filtering on GPU is 3x faster: the comb sort now spreads over the whole workgroup and sorts (key, index) pairs, in local memory when the bin fits.
+      * `Integrate2dResult.rebin1d()` gains `radial_range` and `azimuth_range`, to extract the pattern of an azimuthal sector out of a single 2D integration (#2961)   * Sensor efficiency (absorption in the sensor volume) is corrected by `integrate1d`/`integrate2d` as soon as the parallax is enabled. This changes the reported intensities with parallax (#2953)
+      * Equations of state of calibrants, in `pyFAI.crystallography.eos`: the d-spacings can be recalculated at the pressure and temperature
+        of the experiment, and a calibrant can be used as pressure gauge or as thermometer (#2371).
+        Models: Vinet, Birch-Murnaghan, Murnaghan, thermal expansion, P-V-T composite, thermal pressure (JCPDS/Dioptas) and (expanded) Mie-Grüneisen-Debye (Dorogokupets & Dewaele, 2007).
+      * Read and write JCPDS (version 4) files, with the equation of state interpreted as in Dioptas, and a set of cards for Au, Pt, Rh, Re, W, Ta, Cu, Al, Fe, Al2O3, NaCl, Ne, Kr and Xe taken from the literature.
+      * `SingleGeometry.extract_cp` (automatic control points extraction) is about twice as fast on large detectors: the search for peaks no longer compares each candidate with all the peaks already found and prepares its candidates faster (#2999)
+      * `Geometry.position_array()` caches the position of the pixel centers (until the geometry changes), shared by all the centers arrays (2theta, chi, q, r...): each extra quantity saves about 0.1 s on a 6 Mpix detector, e.g. the control points extraction of the goniometer tutorial is another 10 to 15 % faster, but the memory used grows by 149 MB per geometry on such a detector. The result is shared: do not modify it in-place (#2999)
+      * Non-linear radial units (`log10(q.m)`, `log(q.nm)`, `log(1+q.nm)`, `log(1+q.A)`, `arcsinh(q.nm)`, `arcsinh(q.A)`) expose their `linear_unit` and `linearize_formula` in `extra_parameters`, and the result of the integration can be re-linearized with the new public `linearize_radial()`, `radial_range` included (#3010)
+      * `correctSolidAngle` of the integrators is now a `SolidAngleCorrection` enum (OFF=0, DEPRECATED=1, UNUSED=2, RELATIVE=3, ABSOLUTE=4: integers 1-3 keep their historical meaning, the power of cos(incidence), and `True` is RELATIVE): the absolute solid angle (`pix1*pix2/dist²`) puts detectors at different distances on the same intensity scale. Available in the worker/JSON configuration (`"correct_solid_angle": "ABSOLUTE"`), saved in Nexus files and always used by `MultiGeometry` (#3005)
+      * `GoniometerRefinement.refine3` gains `method="lm"` and `"trf"` (Levenberg-Marquardt least-squares on the vector of residuals, with `residuals()`, `param_errors` and `covariance`): they converge where SLSQP stalls on correlated geometries (#3022)
+      * New `AzintWriter` saving stacks of 1D or 2D integrated frames following the NeXus application definitions NXazint1d/NXazint2d,
+        used by `pyFAI-integrate -o result.nxs` and `integrate1d/integrate2d(..., filename="result.nxs")` (#2982)
+      * `HDF5Writer` and `AzintWriter` gain `chunksize`, the number of frames per HDF5 chunk (by default as many as fit in 1 MiB):
+        the stacks grow by whole chunks and are trimmed to the frames written at close (#2982)
+      * `pyFAI-integrate` and `diff_map` gain the option `--chunksize` (also `chunksize` in the diff_map configuration) (#2982)
+      * `HDF5Writer` and `AzintWriter` gain `accumulators=False`: when set, `sum_signal`, `sum_variance`, `sum_normalization`,
+        `sum_normalization2` (and `sum_crossed`, once computed) of each frame are stored as float32 stacks compressed with ZFP (lossless)
+        in the NXcollection `accumulators` of the NXdata, also available as `pyFAI-integrate --accumulators` (#2982)
 
-- Bug fixes:
-  * Fix `ControlPoints.append` failing with numpy arrays of points, and sharing the caller's list instead of copying it (#3023)
-  * Fix the calibrant files read or written under Windows (#2988, #2990)
-  * Fix crashes (heap corruption) when pyFAI is used from several threads: integrating with one integrator per thread, combining integration results, sharing a parallax-corrected integrator or a goniometer (#3003)
+    - Bug fixes:
+      * Fix `ControlPoints.append` failing with numpy arrays of points, and sharing the caller's list instead of copying it (#3023)
+      * Fix the calibrant files read or written under Windows (#2988, #2990)
+      * Fix crashes (heap corruption) when pyFAI is used from several threads: integrating with one integrator per thread, combining integration results, sharing a parallax-corrected integrator or a goniometer (#3003)
+      * `diff_map` and `diff_tomo` accept absolute Windows paths (with a drive letter) for input files, dark, flat and mask: the drive letter was taken for an URL scheme and dropped
+      * `pyFAI-integrate --format hdf5|nxs` is honoured in shell mode and takes precedence over the extension of `--output`
+
   * `integrate2d` now records `has_solidangle_correction` in its result, like `integrate1d`
   * `HDF5Writer`: errors appearing after the first frames are aligned on the intensity stack,
     and the mapping mode (`fast_scan_width`) stores the intensity instead of the whole input

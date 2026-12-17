@@ -272,6 +272,28 @@ class TestIntegrateApp(unittest.TestCase):
             self.assertIsNotNone(h5)
             self.assertEqual(h5["entry_0000/integrate/results/data"].shape[0], 2)
 
+    def test_format(self):
+        "Option --format enforces the output format, whatever the extension"
+        data = numpy.array([[0, 0], [0, 100], [0, 0]])
+        file1 = self.create_edf_file("data1.edf", data)
+        for format_, filename, nexus in (("nxs", "result", True),
+                                         ("NXS", "result.h5", True),
+                                         ("hdf5", "result_h5", False),
+                                         ("hdf5", "result.nxs", False),
+                                         (None, "guessed.nxs", True),
+                                         ("None", "guessed.h5", False)):
+            options = self.Options()
+            options.json = self.create_json()
+            options.format = format_
+            options.output = os.path.join(self._test_path(), f"{format_}_{filename}")
+            pyFAI.app.integrate.integrate_shell(options, [file1])
+            with h5py.File(options.output, mode="r") as h5:
+                entry = h5[h5.attrs["default"]]
+                if nexus:
+                    self.assertEqual(entry["definition"][()].decode(), "NXazint1d", options.output)
+                else:
+                    self.assertIn("integrate/results/data", entry, options.output)
+
     def test_fileseries_to_nxs(self):
         "Output following NXazint1d/NXazint2d (#2982)"
         data = numpy.array([[0, 0], [0, 100], [0, 0]])
