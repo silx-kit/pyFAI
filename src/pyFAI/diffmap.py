@@ -632,7 +632,13 @@ If the number of files is too large, use double quotes like "*.edf" """
         nframes = int(self.chunksize)
         width = max(1, self.nbpt_fast)
         if nframes >= width:
+            if nframes % width:
+                logger.warning("chunksize=%s is not a multiple of the fast axis width (%s): chunks hold only %s frames",
+                               nframes, width, nframes - nframes % width)
             return (nframes // width, width) + frame_shape
+        if width % nframes:
+            logger.warning("chunksize=%s does not divide the fast axis width (%s): the last chunk of each row "
+                           "is only %s/%s filled", nframes, width, width % nframes, nframes)
         return (1, nframes) + frame_shape
 
     def _grow(self, nb_rows):
