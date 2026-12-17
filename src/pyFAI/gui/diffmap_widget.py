@@ -31,7 +31,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "24/08/2026"
+__date__ = "02/11/2026"
 __status__ = "development"
 __docformat__ = 'restructuredtext'
 
@@ -165,6 +165,7 @@ class DiffMapWidget(qt.QWidget):
         qt.QWidget.__init__(self)
 
         self.integration_config = None
+        self.chunksize = None  # no widget: kept from the configuration
         self.list_dataset = ListDataSet()  # Contains all datasets to be treated.
 
         try:
@@ -445,6 +446,7 @@ class DiffMapWidget(qt.QWidget):
         config.offset = int_(self.offset.text())
         config.zigzag_scan = bool(self.zigzagBox.isChecked())
         config.output_file = str_(self.outputFile.text()).strip()
+        config.chunksize = self.chunksize
 
         if config.fast_motor is None:
             config.fast_motor = MotorRange()
@@ -493,6 +495,7 @@ class DiffMapWidget(qt.QWidget):
         self.outputFile.setText(config.output_file)
         self.offset.setText(str_(config.offset))
         self.zigzagBox.setChecked(bool(config.zigzag_scan))
+        self.chunksize = config.chunksize
 
         self.list_dataset = config.input_data
         self.list_model.update(self.list_dataset.as_tree())
@@ -569,7 +572,7 @@ class DiffMapWidget(qt.QWidget):
             if diffmap.nxs:
                 self.data_np = diffmap.dataset[()]
                 last_processed_file = diffmap.nxs.filename
-                diffmap.nxs.close()
+                diffmap.close()
         if not self.abort.is_set():
             logger.warning("Processing finished in %.3fs", time.perf_counter() - t0)
             self.progressbarChanged.emit(len(self.list_dataset), diffmap._idx)

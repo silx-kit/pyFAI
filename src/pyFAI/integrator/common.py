@@ -43,7 +43,7 @@ from .. import units
 from ..containers import ErrorModel, Integrate1dResult, Integrate2dResult, SolidAngleCorrection
 from ..engines import Engine
 from ..geometry import Geometry
-from ..io import DefaultAiWriter, save_integrate_result
+from ..io.integration_writer import DefaultAiWriter, save_integrate_result
 from ..method_registry import IntegrationMethod
 from ..utils import crc32
 from ..utils.decorators import deprecated, deprecated_args, deprecated_warning

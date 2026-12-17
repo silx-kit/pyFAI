@@ -67,6 +67,8 @@ class TestIntegrateApp(unittest.TestCase):
             self.json = None
             self.monitor_key = None
             self.write_mode = None
+            self.chunksize = None
+            self.accumulators = False
 
         def __repr__(self):
             return "\n".join([f"{k}: {self.__getattribute__(k)}" for k in dir(self) if "_" not in k])
@@ -269,6 +271,80 @@ class TestIntegrateApp(unittest.TestCase):
         with h5py.File(options.output, mode="r") as h5:
             self.assertIsNotNone(h5)
             self.assertEqual(h5["entry_0000/integrate/results/data"].shape[0], 2)
+
+    def test_format(self):
+        "Option --format enforces the output format, whatever the extension"
+        data = numpy.array([[0, 0], [0, 100], [0, 0]])
+        file1 = self.create_edf_file("data1.edf", data)
+        for format_, filename, nexus in (("nxs", "result", True),
+                                         ("NXS", "result.h5", True),
+                                         ("hdf5", "result_h5", False),
+                                         ("hdf5", "result.nxs", False),
+                                         (None, "guessed.nxs", True),
+                                         ("None", "guessed.h5", False)):
+            options = self.Options()
+            options.json = self.create_json()
+            options.format = format_
+            options.output = os.path.join(self._test_path(), f"{format_}_{filename}")
+            pyFAI.app.integrate.integrate_shell(options, [file1])
+            with h5py.File(options.output, mode="r") as h5:
+                entry = h5[h5.attrs["default"]]
+                if nexus:
+                    self.assertEqual(entry["definition"][()].decode(), "NXazint1d", options.output)
+                else:
+                    self.assertIn("integrate/results/data", entry, options.output)
+
+    def test_fileseries_to_nxs(self):
+        "Output following NXazint1d/NXazint2d (#2982)"
+        data = numpy.array([[0, 0], [0, 100], [0, 0]])
+        file1 = self.create_edf_file("data1.edf", data)
+        file2 = self.create_edf_file("data2.edf", data)
+        for nbpt_azim, definition, shape in ((1, "NXazint1d", (2, 3)),
+                                             (4, "NXazint2d", (2, 4, 3))):
+            options = self.Options()
+            options.json = self.create_json(nbpt_azim=nbpt_azim)
+            options.output = os.path.join(self._test_path(), f"{definition}.nxs")
+            pyFAI.app.integrate.integrate_shell(options, [file1, file2])
+            with h5py.File(options.output, mode="r") as h5:
+                entry = h5[h5.attrs["default"]]
+                self.assertEqual(entry["definition"][()].decode(), definition)
+                self.assertEqual(entry["data/I"].shape, shape)
+                self.assertIn("nbpt_rad", entry["reduction/input"])
+
+    def test_chunksize(self):
+        "Option --chunksize (#2982)"
+        data = numpy.array([[0, 0], [0, 100], [0, 0]])
+        files = [self.create_edf_file(f"data{i}.edf", data) for i in range(5)]
+        options = self.Options()
+        options.json = self.create_json()
+        options.chunksize = 2
+        options.output = os.path.join(self._test_path(), "chunked.h5")
+        pyFAI.app.integrate.integrate_shell(options, files)
+        with h5py.File(options.output, mode="r") as h5:
+            dataset = h5["entry_0000/integrate/results/data"]
+            self.assertEqual(dataset.chunks, (2, 3))
+            self.assertEqual(dataset.shape, (5, 3))
+
+    def test_accumulators(self):
+        "Option --accumulators (#2982)"
+        data = numpy.array([[0, 0], [0, 100], [0, 0]])
+        files = [self.create_edf_file(f"accu{i}.edf", data) for i in range(3)]
+        for ext, path in ((".h5", "entry_0000/integrate/results"), (".nxs", "data")):
+            for accumulators in (False, True):
+                options = self.Options()
+                options.json = self.create_json()
+                options.accumulators = accumulators
+                options.output = os.path.join(self._test_path(), f"accu_{accumulators}{ext}")
+                pyFAI.app.integrate.integrate_shell(options, files)
+                with h5py.File(options.output, mode="r") as h5:
+                    if ext == ".nxs":
+                        path = f"{h5.attrs['default']}/data"
+                    if accumulators:
+                        sum_signal = h5[path + "/accumulators/sum_signal"]
+                        self.assertEqual(sum_signal.shape[0], 3)
+                        self.assertEqual(sum_signal.dtype, numpy.float32)
+                    else:
+                        self.assertNotIn("accumulators", h5[path])
 
     def test_multiframes_to_h5(self):
         options = self.Options()

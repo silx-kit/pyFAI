@@ -41,6 +41,14 @@ pyFAI.io.sparse_frame module
     :undoc-members:
     :show-inheritance:
 
+pyFAI.io.integration_writer package
+-----------------------------------
+
+.. automodule:: pyFAI.io.integration_writer
+    :members:
+    :undoc-members:
+    :show-inheritance:
+
 Module contents
 ---------------
 

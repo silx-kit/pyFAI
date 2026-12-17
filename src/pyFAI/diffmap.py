@@ -30,7 +30,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "10/11/2026"
+__date__ = "17/12/2026"
 __status__ = "development"
 __docformat__ = 'restructuredtext'
 
@@ -42,7 +42,7 @@ import posixpath
 import time
 from argparse import ArgumentParser, BooleanOptionalAction
 from string import digits as DIGITS
-from threading import Event
+from threading import Event, Lock
 from urllib.parse import urlparse
 
 import fabio
@@ -63,6 +63,23 @@ from .utils.decorators import deprecated, deprecated_warning
 from .worker import Worker
 
 logger = logging.getLogger(__name__)
+
+
+def url_path(url):
+    """Path of a file given either as a plain path or as an URL (`fabio:///data/mask.edf?slice=1`)
+
+    `urlparse` takes the drive letter of a Windows path (`C:\\data\\image.edf`) for an URL scheme
+    and drops it: such paths are returned unchanged.
+
+    :param str url: path or URL
+    :return: path of the file
+    """
+    parsed = urlparse(url)
+    if len(parsed.scheme) == 1:
+        return url
+    return parsed.path
+
+
 Position = collections.namedtuple('Position', 'index slow fast')
 
 
@@ -123,6 +140,9 @@ class DiffMap:
         self.slow_motor_range = None
         self.fast_motor_range = None
         self.zigzag_scan = False  # set to true when performing backnforth scan.
+        self.chunksize = None  # number of frames per HDF5 chunk, None for one row (1D) or one frame (2D)
+        self._lock = Lock()  # protects the resize and the writing of the datasets
+        self._nb_rows = 0  # number of rows (slow index) written
 
     def __repr__(self):
         return f"{self.experiment_title} experiment with nbpt_slow: {self.nbpt_slow} nbpt_fast: {self.nbpt_fast}, nbpt_diff: {self.nbpt_rad}"
@@ -232,6 +252,8 @@ If the number of files is too large, use double quotes like "*.edf" """
                             help="Correct for the efficiency of the sensor (absorption in the sensor volume). By default, the correction is applied when the parallax is activated in the poni-file. Use --correct-absorption to force it (the sensor has to be known) or --no-correct-absorption to disable it.")
         parser.add_argument("--config", dest="config", default=None,
                             help="provide a JSON configuration file")
+        parser.add_argument("--chunksize", dest="chunksize", type=int, default=None,
+                            help="Number of frames per HDF5 chunk. By default, a row of the map in 1D and a single frame in 2D")
         options = parser.parse_args(args=sysargv)
         args = options.args
 
@@ -265,9 +287,9 @@ If the number of files is too large, use double quotes like "*.edf" """
 
         #dark & flat are managed in the WorkerConfig
         if options.dark:
-            dark_files = [os.path.abspath(urlparse(f).path)
+            dark_files = [os.path.abspath(url_path(f))
                           for f in options.dark.split(",")
-                          if os.path.isfile(urlparse(f).path)]
+                          if os.path.isfile(url_path(f))]
             if dark_files:
                 self.dark = dark_files
                 ai.dark_current_image = dark_files
@@ -275,9 +297,9 @@ If the number of files is too large, use double quotes like "*.edf" """
                 raise RuntimeError("No such dark files")
 
         if options.flat:
-            flat_files = [os.path.abspath(urlparse(f).path)
+            flat_files = [os.path.abspath(url_path(f))
                           for f in options.flat.split(",")
-                          if os.path.isfile(urlparse(f).path)]
+                          if os.path.isfile(url_path(f))]
             if flat_files:
                 self.flat = flat_files
                 ai.flat_field_image = flat_files
@@ -302,7 +324,7 @@ If the number of files is too large, use double quotes like "*.edf" """
             ai.method = tuple(method)
 
         for fn in args:
-            f = urlparse(fn).path
+            f = url_path(fn)
             if os.path.isfile(f) and f.endswith(options.extension):
                 self.inputfiles.append(os.path.abspath(f))
             elif os.path.isdir(f):
@@ -314,23 +336,19 @@ If the number of files is too large, use double quotes like "*.edf" """
         self.inputfiles.sort(key=self.to_tuple)
         config.input_data = ListDataSet.from_serialized((i, None) for i in self.inputfiles)
 
-        if options.mask:
-            urlmask = urlparse(options.mask)
-        elif ai.mask_file:
-            urlmask = urlparse(ai.mask_file)
-        else:
-            urlmask = urlparse("")
-        if "::" in  urlmask.path:
-            mask_filename, idx = urlmask.path.split("::", 1)
-            mask_filename = os.path.abspath(mask_filename)
-            urlmask = urlparse(f"fabio://{mask_filename}?slice={idx}")
+        mask = options.mask or ai.mask_file or ""
+        mask_path = url_path(mask)
+        if "::" in mask_path:
+            mask_filename, idx = mask_path.split("::", 1)
+            mask_path = os.path.abspath(mask_filename)
+            mask = f"fabio://{mask_path}?slice={idx}"
 
-        if os.path.isfile(urlmask.path):
-            logger.info(f"Reading Mask file from: {urlmask.path}")
-            self.mask = urlmask.geturl()
+        if os.path.isfile(mask_path):
+            logger.info(f"Reading Mask file from: {mask_path}")
+            self.mask = mask
             ai.mask_file = self.mask
         else:
-            logger.warning(f"No such mask file {urlmask.path}")
+            logger.warning(f"No such mask file {mask_path}")
         if options.poni:
             if os.path.isfile(options.poni):
                 logger.info(f"Reading PONI file from: {options.poni}")
@@ -379,6 +397,12 @@ If the number of files is too large, use double quotes like "*.edf" """
         self.slow_motor_range = config.slow_motor_range
         self.fast_motor_range = config.fast_motor_range
         self.stats = options.stats
+        if options.chunksize is not None:
+            if options.chunksize < 1:
+                raise ValueError(f"chunksize must be a positive integer, got {options.chunksize}")
+            config.chunksize = self.chunksize = options.chunksize
+        else:
+            self.chunksize = config.chunksize
 
         if with_config:
             if ai.do_solid_angle is None:
@@ -413,6 +437,7 @@ If the number of files is too large, use double quotes like "*.edf" """
         config.slow_motor_name = self.slow_motor_name
         config.slow_motor_range = self.slow_motor_range
         config.fast_motor_range = self.fast_motor_range
+        config.chunksize = self.chunksize
 
         #dark & flat are managed in the WorkerConfig
         ai.dark_current_image = self.dark
@@ -458,6 +483,7 @@ If the number of files is too large, use double quotes like "*.edf" """
         self.fast_motor_name = config.fast_motor_name or self.fast_motor_name
         self.slow_motor_range = config.slow_motor_range
         self.fast_motor_range = config.fast_motor_range
+        self.chunksize = config.chunksize
 
 
     def configure_worker(self, dico=None):
@@ -539,17 +565,19 @@ If the number of files is too large, use double quotes like "*.edf" """
         fast_motor_ds.attrs["interpretation"] = "scalar"
         fast_motor_ds.attrs["long_name"] = self.fast_motor_name
 
-        self.map_ptr = self.nxdata_grp.create_dataset("map_ptr", shape=(self.nbpt_slow,self.nbpt_fast), dtype=numpy.int32)
+        self.map_ptr = self.nxdata_grp.create_dataset("map_ptr", shape=(self.nbpt_slow, self.nbpt_fast), dtype=numpy.int32,
+                                                      maxshape=(None, self.nbpt_fast))
         self.map_ptr.attrs["interpretation"] = "image"
         self.map_ptr.attrs["long_name"] = "Frame index for given map position"
 
 
+        self._nb_rows = 0
         if self.worker.do_2D():
             self.dataset = self.nxdata_grp.create_dataset(
                             name="intensity",
                             shape=(self.nbpt_slow, self.nbpt_fast, self.nbpt_azim, self.nbpt_rad),
                             dtype="float32",
-                            chunks=(1, 1, self.nbpt_azim, self.nbpt_rad),
+                            chunks=self._get_chunks((self.nbpt_azim, self.nbpt_rad)),
                             maxshape=(None, None, self.nbpt_azim, self.nbpt_rad),
                             fillvalue=numpy.nan)
             self.dataset.attrs["interpretation"] = "image"
@@ -570,7 +598,7 @@ If the number of files is too large, use double quotes like "*.edf" """
                             name="intensity",
                             shape=(self.nbpt_slow, self.nbpt_fast, self.nbpt_rad),
                             dtype="float32",
-                            chunks=(1, self.nbpt_fast, self.nbpt_rad),
+                            chunks=self._get_chunks((self.nbpt_rad,)),
                             maxshape=(None, None, self.nbpt_rad),
                             fillvalue=numpy.nan)
             self.dataset.attrs["interpretation"] = "spectrum"
@@ -588,6 +616,65 @@ If the number of files is too large, use double quotes like "*.edf" """
         self.nxdata_grp.attrs["signal"] = 'map'
         self.dataset.attrs["title"] = self.nxdata_grp["map"].attrs["title"] = str(self)
         self.nxs = nxs
+
+    def _get_chunks(self, frame_shape):
+        """Shape of the HDF5 chunks holding `chunksize` frames of the map
+
+        Frames are grouped along the fast axis, then by whole rows along the slow axis.
+        Without `chunksize`, a chunk holds a row in 1D and a single frame in 2D.
+
+        :param frame_shape: shape of one integrated frame
+        :return: chunk shape (slow, fast) + frame_shape
+        """
+        frame_shape = tuple(frame_shape)
+        if not self.chunksize:
+            return (1, 1) + frame_shape if len(frame_shape) == 2 else (1, self.nbpt_fast) + frame_shape
+        nframes = int(self.chunksize)
+        width = max(1, self.nbpt_fast)
+        if nframes >= width:
+            if nframes % width:
+                logger.warning("chunksize=%s is not a multiple of the fast axis width (%s): chunks hold only %s frames",
+                               nframes, width, nframes - nframes % width)
+            return (nframes // width, width) + frame_shape
+        if width % nframes:
+            logger.warning("chunksize=%s does not divide the fast axis width (%s): the last chunk of each row "
+                           "is only %s/%s filled", nframes, width, width % nframes, nframes)
+        return (1, nframes) + frame_shape
+
+    def _grow(self, nb_rows):
+        """Resize the datasets so that they hold at least `nb_rows` rows (slow index)
+
+        The datasets grow by whole chunks along the slow axis.
+        Must be called with `self._lock` acquired.
+
+        :param nb_rows: number of rows needed
+        """
+        self._nb_rows = max(self._nb_rows, nb_rows)
+        shape = self.dataset.shape
+        if nb_rows > shape[0]:
+            rows_per_chunk = self.dataset.chunks[0]
+            new_shape = (rows_per_chunk * ((nb_rows + rows_per_chunk - 1) // rows_per_chunk),) + shape[1:]
+            for ds in (self.dataset, self.dataset_error, self.map_ptr):
+                if ds is not None:
+                    ds.resize(new_shape[0], axis=0)
+
+    def close(self):
+        """Trim the datasets to the rows written (at least `nbpt_slow`) and close the HDF5 file"""
+        if not self.nxs:
+            return
+        with self._lock:
+            if self.dataset is not None:
+                size = max(self._nb_rows, self.nbpt_slow)
+                for ds in (self.dataset, self.dataset_error, self.map_ptr):
+                    if ds is not None and ds.shape[0] > size:
+                        ds.resize(size, axis=0)
+            self.nxs.close()
+            self.nxs = None
+            self.entry_grp = None
+            self.nxdata_grp = None
+            self.dataset = None
+            self.dataset_error = None
+            self.map_ptr = None
 
     def init_shape(self, shape=None):
         """Initialize the worker with the proper input shape
@@ -629,7 +716,7 @@ If the number of files is too large, use double quotes like "*.edf" """
             self.dataset_error = self.nxdata_grp.create_dataset("errors",
                                                                 shape=self.dataset.shape,
                                                                 dtype="float32",
-                                                                chunks=(1,) + self.dataset.shape[1:],
+                                                                chunks=self.dataset.chunks,
                                                                 maxshape=(None,) + self.dataset.shape[1:])
             self.dataset_error.attrs["interpretation"] = "image" if self.dataset.ndim == 4 else "spectrum"
         space = self.unit.space
@@ -769,19 +856,15 @@ If the number of files is too large, use double quotes like "*.edf" """
         """
         self._idx += 1
         pos = self.get_pos(None, self._idx)
-        self.map_ptr[pos.slow, pos.fast] = self._idx
-        shape = self.dataset.shape
-        if pos.slow + 1 > shape[0]:
-            self.dataset.resize((pos.slow + 1,) + shape[1:])
-            if self.dataset_error is not None:
-                self.dataset_error.resize((pos.slow + 1,) + shape[1:])
-        elif pos.index < 0 or pos.slow < 0 or pos.fast < 0:
+        if pos.index < 0 or pos.slow < 0 or pos.fast < 0:
             return
-
         res = self.worker.process(frame)
-        self.dataset[pos.slow, pos.fast, ...] = res.intensity
-        if res.sigma is not None:
-            self.dataset_error[pos.slow, pos.fast, ...] = res.sigma
+        with self._lock:
+            self._grow(pos.slow + 1)
+            self.map_ptr[pos.slow, pos.fast] = self._idx
+            self.dataset[pos.slow, pos.fast, ...] = res.intensity
+            if res.sigma is not None:
+                self.dataset_error[pos.slow, pos.fast, ...] = res.sigma
 
     def process(self):
         if self.dataset is None:
@@ -794,7 +877,7 @@ If the number of files is too large, use double quotes like "*.edf" """
         cnt = max(self._idx, 0) + 1
         print(f"Execution time for {cnt} frames: {t0:.3f} s; "
               f"Average execution time: {1000. * t0 / cnt:.1f} ms/img")
-        self.nxs.close()
+        self.close()
 
     @property
     def use_gpu(self) -> bool:

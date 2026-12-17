@@ -32,18 +32,17 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "21/08/2026"
+__date__ = "17/12/2026"
 __satus__ = "Production"
 
 import glob
 import logging
 import os
 from argparse import ArgumentParser
-from urllib.parse import urlparse
 
 from .. import date as PyFAI_DATE
 from .. import version as PyFAI_VERSION
-from ..diffmap import DiffMap
+from ..diffmap import DiffMap, url_path
 
 logging.basicConfig(level=logging.INFO)
 logging.captureWarnings(True)
@@ -144,18 +143,18 @@ user interface.
             logger.setLevel(logging.DEBUG)
         self.hdf5 = options.outfile
         if options.dark:
-            dark_files = [os.path.abspath(urlparse(f).path)
+            dark_files = [os.path.abspath(url_path(f))
                           for f in options.dark.split(",")
-                          if os.path.isfile(urlparse(f).path)]
+                          if os.path.isfile(url_path(f))]
             if dark_files:
                 self.dark = dark_files
             else:
                 raise RuntimeError("No such dark files")
 
         if options.flat:
-            flat_files = [os.path.abspath(urlparse(f).path)
+            flat_files = [os.path.abspath(url_path(f))
                           for f in options.flat.split(",")
-                          if os.path.isfile(urlparse(f).path)]
+                          if os.path.isfile(url_path(f))]
             if flat_files:
                 self.flat = flat_files
             else:
@@ -164,7 +163,7 @@ user interface.
         self.use_gpu = options.gpu
         self.inputfiles = []
         for fn in args:
-            f = urlparse(fn).path
+            f = url_path(fn)
             if os.path.isfile(f) and f.endswith(options.extension):
                 self.inputfiles.append(os.path.abspath(f))
             elif os.path.isdir(f):
@@ -175,7 +174,7 @@ user interface.
         if not self.inputfiles:
             raise RuntimeError("No input files to process, try --help")
         if options.mask:
-            mask = urlparse(options.mask).path
+            mask = url_path(options.mask)
             if os.path.isfile(mask):
                 logger.info("Reading Mask file from: %s", mask)
                 self.mask = os.path.abspath(mask)

@@ -32,7 +32,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "10/11/2026"
+__date__ = "17/12/2026"
 __satus__ = "production"
 
 import collections
@@ -47,9 +47,9 @@ import fabio
 import numpy
 
 from .. import date as pyFAI_date
-from .. import io, utils
+from .. import utils
 from .. import version as pyFAI_version
-from ..io import DefaultAiWriter, HDF5Writer
+from ..io.integration_writer import AzintWriter, DefaultAiWriter, HDF5Writer, Writer
 from ..io.integration_config import WorkerConfig, WorkerFiberConfig
 from ..utils import header_utils, logging_utils
 from ..utils.shell import ProgressBar
@@ -148,7 +148,9 @@ def integrate_gui(options, args):
             def run(self):
                 observer = dialog.createObserver(qtSafe=True)
                 config.monitor_name = options.monitor_key
-                process(input_data, window.output_path, config, observer, options.write_mode, format_=options.format.lower())
+                process(input_data, window.output_path, config, observer, options.write_mode, format_=get_output_format(options),
+                        chunksize=getattr(options, "chunksize", None),
+                        accumulators=getattr(options, "accumulators", False))
                 logger.debug("QtProcess reached the end")
 
         qtProcess = QtProcess()
@@ -174,6 +176,18 @@ def integrate_gui(options, args):
     result = app.exec()
     context.saveSettings()
     return result
+
+
+def get_output_format(options):
+    """Output format enforced with --format, in lower case, or None to guess it from the output filename
+
+    :param options: parsed command line options
+    :rtype: str|None
+    """
+    format_ = getattr(options, "format", None)
+    if format_ is None or format_.lower() == "none":
+        return None
+    return format_.lower()
 
 
 def get_monitor_value(image, monitor_key):
@@ -499,7 +513,7 @@ class DataSource:
         return self._shape
 
 
-class MultiFileWriter(io.Writer):
+class MultiFileWriter(Writer):
     """Broadcast writing to different files for each frames"""
 
     def __init__(self, output_path, mode=HDF5Writer.MODE_ERROR):
@@ -618,7 +632,8 @@ class Statistics:
         return self._execution
 
 
-def process(input_data, output, config, observer, write_mode=HDF5Writer.MODE_ERROR, format_=None):
+def process(input_data, output, config, observer, write_mode=HDF5Writer.MODE_ERROR, format_=None, chunksize=None,
+            accumulators=False):
     """
     Integrate a set of data.
 
@@ -627,7 +642,10 @@ def process(input_data, output, config, observer, write_mode=HDF5Writer.MODE_ERR
     :param dict|WorkerConfig config: Dictionary|WorkerConfig to configure `pyFAI.worker.Worker`
     :param IntegrationObserver observer: Observer of the processing
     :param str write_mode: Specify options to deal with IO errors
-    :param format_: output format
+    :param format_: output format, "hdf5" or "nxs" take precedence over the extension of `output`;
+                    None to guess it from the extension
+    :param chunksize: number of frames per HDF5 chunk, None for automatic (~1 MiB per chunk)
+    :param accumulators: store the accumulators of each frame (HDF5 and NeXus output only)
     """
     statistics = Statistics()
     statistics.execution_started()
@@ -697,8 +715,12 @@ def process(input_data, output, config, observer, write_mode=HDF5Writer.MODE_ERR
             entry_path = None
         if os.path.isdir(output):
             writer = MultiFileWriter(output, mode=write_mode)
-        elif output.endswith((".h5", ".hdf5")) or format_ in ("h5", "hdf5"):
-            writer = HDF5Writer(output, hpath=entry_path, append_frames=True, mode=write_mode)
+        elif format_ in ("h5", "hdf5") or (format_ not in ("nxs", "azint") and output.endswith((".h5", ".hdf5"))):
+            writer = HDF5Writer(output, hpath=entry_path, append_frames=True, mode=write_mode,
+                                chunksize=chunksize, accumulators=accumulators)
+        elif format_ in ("nxs", "azint") or output.endswith(".nxs"):
+            writer = AzintWriter(output, hpath=entry_path, append_frames=True, mode=write_mode,
+                                 chunksize=chunksize, accumulators=accumulators)
         else:
             output_path = os.path.abspath(output)
             writer = MultiFileWriter(output_path, mode=write_mode)
@@ -706,7 +728,8 @@ def process(input_data, output, config, observer, write_mode=HDF5Writer.MODE_ERR
         if source.is_single_multiframe():
             basename = os.path.splitext(source.basename())[0]
             output_filename = f"{basename}_{'2d' if worker.do_2D() else '1d'}.h5"
-            writer = HDF5Writer(output_filename, append_frames=True, mode=write_mode)
+            writer = HDF5Writer(output_filename, append_frames=True, mode=write_mode, chunksize=chunksize,
+                                accumulators=accumulators)
         else:
             output_path = os.path.abspath(".")
             writer = MultiFileWriter(None, mode=write_mode)
@@ -790,7 +813,10 @@ def integrate_shell(options, args):
             wc.correct_absorption = options.correct_absorption
         filenames = args
         output = options.output
-        result = process(filenames, output, wc, observer, options.write_mode)
+        result = process(filenames, output, wc, observer, options.write_mode,
+                         format_=get_output_format(options),
+                         chunksize=getattr(options, "chunksize", None),
+                         accumulators=getattr(options, "accumulators", False))
 
     return result
 
@@ -827,8 +853,14 @@ http://bugs.debian.org/cgi-bin/bugreport.cgi?bug=697348"""
                         dest="output", default=None,
                         help="Directory or file where to store the output data")
     parser.add_argument("-f", "--format",
-                        dest="format", default="None",
-                        help="output data format (can be used to enforce HDF5 in combination with --output)")
+                        dest="format", default=None,
+                        help="output data format: 'hdf5' or 'nxs' (NXazint1d/NXazint2d) can be enforced in combination with --output")
+    parser.add_argument("--chunksize", dest="chunksize", type=int, default=None,
+                        help="Number of frames per HDF5 chunk (HDF5 and NeXus output). "
+                             "By default, as many frames as fit in 1 MiB")
+    parser.add_argument("--accumulators", dest="accumulators", action="store_true", default=False,
+                        help="Store the accumulators of each frame (sum_signal, sum_variance, sum_normalization, ...) "
+                             "as float32 compressed with ZFP (HDF5 and NeXus output)")
     parser.add_argument("-s", "--slow-motor",
                         dest="slow", default=None,
                         help="Dimension of the scan on the slow direction (makes sense only with HDF5)")

@@ -38,7 +38,7 @@ import logging
 import numpy
 
 from ..containers import Integrate1dFiberResult, Integrate2dFiberResult
-from ..io import save_integrate_result
+from ..io.integration_writer import save_integrate_result
 from ..method_registry import IntegrationMethod
 from ..units import ANGLE_UNITS, parse_fiber_unit, to_unit
 from ..utils.decorators import deprecated_warning
