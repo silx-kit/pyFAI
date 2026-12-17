@@ -30,7 +30,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "02/11/2026"
+__date__ = "17/12/2026"
 __status__ = "development"
 __docformat__ = 'restructuredtext'
 
@@ -644,6 +644,12 @@ If the number of files is too large, use double quotes like "*.edf" """
                     if ds is not None and ds.shape[0] > size:
                         ds.resize(size, axis=0)
             self.nxs.close()
+            self.nxs = None
+            self.entry_grp = None
+            self.nxdata_grp = None
+            self.dataset = None
+            self.dataset_error = None
+            self.map_ptr = None
 
     def init_shape(self, shape=None):
         """Initialize the worker with the proper input shape

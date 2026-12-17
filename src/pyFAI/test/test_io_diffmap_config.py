@@ -31,7 +31,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "02/11/2026"
+__date__ = "17/12/2026"
 
 import json
 import logging
@@ -300,6 +300,21 @@ class TestDiffMapChunksize(unittest.TestCase):
                 intensity = h5["entry_0000/pyFAI/result/intensity"]
                 self.assertEqual(intensity.chunks, chunks)
                 self.assertEqual(intensity.shape[:2], (3, 3))
+
+    def test_close_twice(self):
+        "process() closes the file: closing again must neither touch closed datasets nor fail"
+        output = os.path.join(self.tmpdir, "closed.h5")
+        dm = DiffMap()
+        _options, config = dm.parse(["--no-gui", "-p", self.poni, "-t", "3", "-r", "3", "-c", "50",
+                                     "-o", output] + self.images, with_config=True)
+        dm.configure_worker(config.ai)
+        dm.makeHDF5()
+        dm.process()
+        for name in ("nxs", "entry_grp", "nxdata_grp", "dataset", "dataset_error", "map_ptr"):
+            self.assertIsNone(getattr(dm, name), name)
+        dm.close()
+        with h5py.File(output, "r") as h5:
+            self.assertEqual(h5["entry_0000/pyFAI/result/intensity"].shape, (3, 3, 50))
 
 
 class TestListDataSet(unittest.TestCase):
