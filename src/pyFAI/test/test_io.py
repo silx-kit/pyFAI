@@ -46,6 +46,11 @@ import fabio
 import h5py
 import numpy
 
+try:
+    import hdf5plugin
+except ImportError:
+    hdf5plugin = None
+
 from .. import io
 from ..integrator import azimuthal as azimuthalIntegrator
 from ..io import spots
@@ -364,6 +369,54 @@ class TestHDF5Writer(unittest.TestCase):
         self.assertEqual(data.shape, (3, width, npt))
         self.assertTrue(numpy.array_equal(data.reshape(-1, npt)[:12], frames))
 
+    def test_accumulators(self):
+        "Accumulators stored as float32 ZFP-compressed stacks in an NXcollection (#2982)"
+        ai = azimuthalIntegrator.AzimuthalIntegrator(detector="Pilatus100k", dist=0.1, poni1=0.02, poni2=0.04,
+                                                     wavelength=1e-10)
+        frames = UtilsTest.get_rng().poisson(100, (3,) + ai.detector.shape).astype(numpy.float32)
+        # sum_variance only appears with the second frame
+        results = [ai.integrate1d(frames[0], 100)] + [ai.integrate1d(f, 100, error_model="poisson") for f in frames[1:]]
+        # sum_crossed is not computed yet by the integrators (#2980): provided by hand on the last frame
+        results[-1].sum_crossed = numpy.linspace(0, 1, 100)
+        h5file = os.path.join(self.tmpdir, "accumulators.h5")
+        writer = io.HDF5Writer(filename=h5file, chunksize=2, append_frames=True, accumulators=True)
+        writer.init({"nbpt_rad": 100})
+        for res in results:
+            writer.write(res)
+        writer.close()
+        with h5py.File(h5file, "r") as h5:
+            nxdata = h5["entry_0000/integrate/results"]
+            grp = nxdata["accumulators"]
+            self.assertEqual(grp.attrs["NX_class"], "NXcollection")
+            self.assertEqual(sorted(grp), sorted(io.integration_writer.hdf5.ACCUMULATORS))
+            for name, ds in grp.items():
+                self.assertEqual(ds.dtype, numpy.float32, name)
+                self.assertEqual(ds.shape, (3, 100), name)
+                self.assertEqual(ds.chunks, (2, 100), name)
+                if hdf5plugin is not None:
+                    self.assertEqual(ds.id.get_create_plist().get_filter(0)[0], hdf5plugin.ZFP_ID, name)
+            for name in ("sum_signal", "sum_normalization", "sum_normalization2"):
+                for i, res in enumerate(results):
+                    self.assertTrue(numpy.array_equal(grp[name][i], getattr(res, name).astype(numpy.float32)),
+                                    f"{name} of frame {i} is lossless in float32")
+            self.assertTrue(numpy.all(grp["sum_variance"][0] == 0), "frame without variance")
+            self.assertTrue(numpy.allclose(grp["sum_variance"][1:], [res.sum_variance for res in results[1:]]))
+            self.assertTrue(numpy.allclose(grp["sum_crossed"][2], results[-1].sum_crossed))
+            self.assertTrue(numpy.allclose(grp["sum_signal"][()] / grp["sum_normalization"][()],
+                                           nxdata["data"][()], equal_nan=True))
+
+    def test_no_accumulators(self):
+        "By default, accumulators are not stored"
+        ai = azimuthalIntegrator.AzimuthalIntegrator(detector="Pilatus100k", dist=0.1, poni1=0.02, poni2=0.04,
+                                                     wavelength=1e-10)
+        h5file = os.path.join(self.tmpdir, "no_accumulators.h5")
+        writer = io.HDF5Writer(filename=h5file)
+        writer.init({"nbpt_rad": 100})
+        writer.write(ai.integrate1d(numpy.ones(ai.detector.shape), 100))
+        writer.close()
+        with h5py.File(h5file, "r") as h5:
+            self.assertNotIn("accumulators", h5["entry_0000/integrate/results"])
+
     def test_concurrent_writes(self):
         "Several threads writing frames at given indices while the stack grows"
         h5file = os.path.join(self.tmpdir, "concurrent.h5")
@@ -508,6 +561,24 @@ class TestAzintWriter(unittest.TestCase):
             self.assertEqual(entry["data/I_errors"].shape, (3, 36, 100))
             self.assertEqual(entry["monitor/data"].shape, (3,))
             self.assertTrue(numpy.allclose(entry["data/I"][2], results[2].intensity, equal_nan=True))
+
+    def test_accumulators(self):
+        filename = os.path.join(self.tmpdir, "accumulators.nxs")
+        writer = io.AzintWriter(filename, chunksize=2, accumulators=True)
+        writer.init()
+        results = [self.ai.integrate2d(frame, 100, 36, error_model="poisson") for frame in self.frames]
+        for res in results:
+            writer.write(res)
+        writer.close()
+        with h5py.File(filename, "r") as h5:
+            entry = h5[h5.attrs["default"]]
+            grp = entry["data/accumulators"]
+            self.assertEqual(grp.attrs["NX_class"], "NXcollection")
+            self.assertNotIn("sum_crossed", grp, "not computed yet")
+            for name in ("sum_signal", "sum_variance", "sum_normalization", "sum_normalization2"):
+                self.assertEqual(grp[name].shape, (3, 36, 100), name)
+                self.assertEqual(grp[name].chunks, (2, 36, 100), name)
+                self.assertTrue(numpy.allclose(grp[name][()], [getattr(res, name) for res in results]), name)
 
     def test_inconsistent_frames(self):
         filename = os.path.join(self.tmpdir, "mixed.nxs")

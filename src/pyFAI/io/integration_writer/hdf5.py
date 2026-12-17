@@ -50,7 +50,7 @@ from .base import Writer
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["HDF5Writer", "frames_per_chunk"]
+__all__ = ["HDF5Writer", "frames_per_chunk", "ACCUMULATORS"]
 
 
 # Activating compression has an important performance penalty and,
@@ -68,6 +68,28 @@ CMP = {}
 
 # Default size of a chunk: it should fit in the chunk cache of HDF5, 1 MiB by default
 CHUNK_BYTES = 1 << 20
+
+
+# Accumulators stored per frame when requested: the intensity is sum_signal / sum_normalization.
+# sum_crossed is not yet provided by the integrators, it is stored as soon as it is (#2980).
+ACCUMULATORS = {"sum_signal": "sum of the signal",
+                "sum_variance": "sum of the variance",
+                "sum_normalization": "sum of the normalization",
+                "sum_normalization2": "sum of the squared normalization",
+                "sum_crossed": "sum of the cross-term of the variance, for an exact merge with the azimuthal error model"}
+
+
+def zfp_compression():
+    """Lossless (reversible) ZFP compression for h5py, from hdf5plugin
+
+    :return: dict with the compression arguments of `create_dataset`, empty if hdf5plugin is not available
+    """
+    try:
+        import hdf5plugin
+    except ImportError:
+        logger.warning("hdf5plugin is not available: the accumulators are not compressed")
+        return {}
+    return dict(hdf5plugin.Zfp(reversible=True))
 
 
 def frames_per_chunk(frame_shape, dtype, chunksize=None):
@@ -98,7 +120,7 @@ class HDF5Writer(Writer):
     MODE_OVERWRITE = "overwrite"
 
     def __init__(self, filename, hpath=None, entry_template=None, fast_scan_width=None, append_frames=False, mode=MODE_ERROR,
-                 chunksize=None):
+                 chunksize=None, accumulators=False):
         """
         Constructor of an HDF5 writer:
 
@@ -108,12 +130,17 @@ class HDF5Writer(Writer):
         :param int fast_scan_width: set it to define the width of
         :param int chunksize: number of frames per HDF5 chunk (rows of `fast_scan_width` frames in mapping mode).
                               By default, as many frames as fit in 1 MiB.
+        :param bool accumulators: store also the accumulators of each frame (see ACCUMULATORS),
+                                  in float32 compressed with ZFP, in the NXcollection `accumulators` of the NXdata
         """
         if chunksize is not None:
             chunksize = int(chunksize)
             if chunksize < 1:
                 raise ValueError(f"chunksize must be a positive integer, got {chunksize}")
         self.chunksize = chunksize
+        self.accumulators = bool(accumulators)
+        self.accumulators_grp = None
+        self.accumulators_ds = {}  # name -> h5py.Dataset, created at the first frame providing them
         Writer.__init__(self, filename)
         if entry_template is None:
             entry_template = "entry_{num:04}"
@@ -452,7 +479,43 @@ class HDF5Writer(Writer):
 
         :return: list of h5py.Dataset
         """
-        return [ds for ds in (self.intensity_ds, self.error_ds) if ds is not None]
+        return [ds for ds in (self.intensity_ds, self.error_ds) if ds is not None] + list(self.accumulators_ds.values())
+
+    def _require_accumulators(self, result):
+        """Create the stacks of the accumulators provided by `result`, if requested
+
+        Stacks are float32, compressed with ZFP (lossless) and chunked like the intensity.
+        Missing accumulators (None or not computed) are created as soon as a frame provides them.
+        Must be called with `self._sem` acquired, before `_grow`.
+
+        :param result: IntegrateResult (anything else has no accumulators)
+        """
+        if not self.accumulators:
+            return
+        for name, long_name in ACCUMULATORS.items():
+            if name in self.accumulators_ds or getattr(result, name, None) is None:
+                continue
+            if self.accumulators_grp is None:
+                self.accumulators_grp = self.nxs.new_class(self.nxdata_grp, "accumulators", "NXcollection")
+                self.accumulators_grp.attrs["description"] = "Accumulators of each frame: intensity = sum_signal / sum_normalization"
+            ds = self.accumulators_grp.create_dataset(name, shape=self.shape, dtype=numpy.float32, chunks=self.chunk,
+                                                      maxshape=(None,) + self.chunk[1:], **zfp_compression())
+            ds.attrs["long_name"] = long_name
+            ds.attrs["interpretation"] = "image" if self.do2D else "spectrum"
+            self.accumulators_ds[name] = ds
+
+    def _write_accumulators(self, result, position):
+        """Store the accumulators of one frame
+
+        Must be called with `self._sem` acquired, after `_grow`.
+
+        :param result: IntegrateResult
+        :param position: index of the frame in the stacks, as a tuple
+        """
+        for name, ds in self.accumulators_ds.items():
+            value = getattr(result, name, None)
+            if value is not None:
+                ds[position] = value
 
     def _grow(self, size):
         """Resize the stacks so that they hold at least `size` elements
@@ -530,6 +593,8 @@ class HDF5Writer(Writer):
                 self.process_grp = None
                 self.intensity_ds = None
                 self.error_ds = None
+                self.accumulators_grp = None
+                self.accumulators_ds = {}
                 self.radial_ds = None
                 self.azimuthal_ds = None
                 self.inplane_ds = None
@@ -599,18 +664,17 @@ class HDF5Writer(Writer):
                 return
             if error is not None and self.error_ds is None:
                 self.error_ds = self._require_dataset(self.DATASET_NAME + "_errors", dtype=error.dtype)
+            self._require_accumulators(data)
 
             if self.fast_scan_width:
-                index0, index1 = (index // self.fast_scan_width, index % self.fast_scan_width)
-                self._grow(index0 + 1)
-                self.intensity_ds[index0, index1] = intensity
-                if error is not None:
-                    self.error_ds [index0, index1] = error
+                position = (index // self.fast_scan_width, index % self.fast_scan_width)
             else:
-                self._grow(index + 1)
-                self.intensity_ds[index] = intensity
-                if error is not None:
-                    self.error_ds [index] = error
+                position = (index,)
+            self._grow(position[0] + 1)
+            self.intensity_ds[position] = intensity
+            if error is not None:
+                self.error_ds[position] = error
+            self._write_accumulators(data, position)
 
             if (not self.has_azimuthal_values) and \
                (azimuthal is not None) and \

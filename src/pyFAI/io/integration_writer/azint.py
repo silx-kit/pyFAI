@@ -111,7 +111,7 @@ class AzintWriter(HDF5Writer):
 
     def __init__(self, filename, hpath=None, entry_template=None, append_frames=True, mode=HDF5Writer.MODE_ERROR,
                  instrument_name="unknown", source_name="unknown",
-                 source_type="Synchrotron X-ray Source", source_probe="x-ray", chunksize=None):
+                 source_type="Synchrotron X-ray Source", source_probe="x-ray", chunksize=None, accumulators=False):
         """Constructor of a NXazint writer
 
         :param str filename: name of the file
@@ -124,9 +124,12 @@ class AzintWriter(HDF5Writer):
         :param str source_type: type of source, as in NXsource/type
         :param str source_probe: type of probe, as in NXsource/probe
         :param int chunksize: number of frames per HDF5 chunk, by default as many as fit in 1 MiB
+        :param bool accumulators: store also the accumulators of each frame, in float32 compressed with ZFP,
+                                  in the NXcollection `data/accumulators`
         """
         HDF5Writer.__init__(self, filename, hpath=hpath, entry_template=entry_template,
-                            append_frames=append_frames, mode=mode, chunksize=chunksize)
+                            append_frames=append_frames, mode=mode, chunksize=chunksize,
+                            accumulators=accumulators)
         self.instrument_name = instrument_name
         self.source_name = source_name
         self.source_type = source_type
@@ -325,21 +328,26 @@ class AzintWriter(HDF5Writer):
             if sigma is not None and self.error_ds is None:
                 self.error_ds = self._require_dataset(self.DATASET_NAME + "_errors", sigma.dtype)
                 self.error_ds.attrs["long_name"] = "estimated intensity error"
+            self._require_accumulators(data)
             self._grow(index + 1)
             self.intensity_ds[index] = data.intensity
             if sigma is not None:
                 self.error_ds[index] = sigma
             monitor = 1.0 if data.normalization_factor is None else data.normalization_factor
             self.monitor_ds[index] = monitor
+            self._write_accumulators(data, (index,))
             if monitor != 1.0 and not self.entry_grp["monitor_applied"][()]:
                 self.entry_grp["monitor_applied"][()] = True
 
     def _stack_datasets(self):
-        """List of the datasets stacking one element per frame: I, I_errors and monitor/data
+        """List of the datasets stacking one element per frame: I, I_errors, accumulators and monitor/data
 
         :return: list of h5py.Dataset
         """
-        return [ds for ds in (self.intensity_ds, self.error_ds, self.monitor_ds) if ds is not None]
+        stacks = HDF5Writer._stack_datasets(self)
+        if self.monitor_ds is not None:
+            stacks.append(self.monitor_ds)
+        return stacks
 
     def flush(self, *args, **kwargs):
         """Flush the file on disk

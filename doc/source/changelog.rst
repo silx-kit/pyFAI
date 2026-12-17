@@ -18,6 +18,9 @@ Change-log of versions
   * `HDF5Writer` and `AzintWriter` gain `chunksize`, the number of frames per HDF5 chunk (by default as many as fit in 1 MiB):
     the stacks grow by whole chunks and are trimmed to the frames written at close (#2982)
   * `pyFAI-integrate` and `diff_map` gain the option `--chunksize` (also `chunksize` in the diff_map configuration) (#2982)
+  * `HDF5Writer` and `AzintWriter` gain `accumulators=False`: when set, `sum_signal`, `sum_variance`, `sum_normalization`,
+    `sum_normalization2` (and `sum_crossed`, once computed) of each frame are stored as float32 stacks compressed with ZFP (lossless)
+    in the NXcollection `accumulators` of the NXdata (#2982)
 
 - Bug fixes:
 
