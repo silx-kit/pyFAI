@@ -36,7 +36,7 @@ __author__ = "Jerome Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "20/09/2026"
+__date__ = "18/12/2026"
 __status__ = "production"
 
 from typing import ClassVar
@@ -571,7 +571,7 @@ class AbstractCalibration:
         Performs an automatic keypoint extraction:
         Can be used in recalib or in calib after a first calibration has been performed.
 
-        :param method: method for keypoint extraction
+        :param method: method for keypoint extraction: "massif", "blob" or "profile" (radial profile of the rings, #3021)
         :param pts_per_deg: number of control points per azimuthal degree (increase for better precision)
         :param max_rings: extract at most max_rings
         """
@@ -587,6 +587,12 @@ class AbstractCalibration:
         self.peakPicker.init(method, False)
         if self.geoRef:
             self.ai.set_config(self.geoRef.get_config())
+        if method == "profile":
+            from ..ring_profile import extract_ring_profiles  # noqa: PLC0415
+            self.peakPicker.points = extract_ring_profiles(self.peakPicker.data, self.ai, self.calibrant, mask=self.mask,
+                                                           max_rings=min(self.max_rings or max_rings, max_rings),
+                                                           pts_per_deg=pts_per_deg)
+            return self._store_control_points()
         tth = numpy.array([i for i in self.calibrant.get_2th() if i is not None])
         tth = numpy.unique(tth)
         tth_min = numpy.zeros_like(tth)
@@ -650,6 +656,10 @@ class AbstractCalibration:
                             f"searching for {keep} pts out of {size2} with I>{upper_limit:.1f}, dmin={dist_min:.1f}")
                 _res = self.peakPicker.peaks_from_area(mask=mask2, Imin=upper_limit, keep=keep, method=method, ring=i, dmin=dist_min, seed=seeds)
 
+        self._store_control_points()
+
+    def _store_control_points(self):
+        """Save the control points of the peak picker and hand them over to the refinement"""
         if self.basename:
             self.peakPicker.points.save(self.basename + ".npt")
         if self.weighted:

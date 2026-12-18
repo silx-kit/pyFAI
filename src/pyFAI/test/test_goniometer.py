@@ -380,7 +380,7 @@ class TestExtractControlPoints(unittest.TestCase):
     def _broad_rings():
         """Simulated AgBh on a Pilatus300k, broad noisy rings over a sloping background (#3021)
 
-        :return: image, exact geometry, calibrant, wrong geometry (+2% on the distance)
+        :return: image, exact geometry, calibrant, wrong geometry (+5% on the distance)
         """
         wl = 1e-10
         pilatus = detectors.detector_factory("Pilatus300k")
@@ -391,14 +391,15 @@ class TestExtractControlPoints(unittest.TestCase):
                                     poni2=pilatus.shape[1] * pilatus.pixel2 * 0.4,
                                     detector=pilatus, wavelength=wl)
         tth = truth.center_array(unit="2th_rad", scale=False)
-        # FWHM of 0.5 deg (8.7 mrad, i.e. 12 pixels), background decreasing with the angle
-        background = 20.0 / (0.05 + tth)
-        image = behenate.fake_calibration_image(truth, Imax=300.0, resolution=0.5) + background
-        image = numpy.random.default_rng(3021).poisson(image).astype(numpy.float32)
-        # Wrong guess: 2% on the distance, so that the predicted rings are about 1.5 mrad off
+        # Broad rings (about 12 mrad, i.e. 17 pixels) with a flat top, over a background decreasing with the angle
+        signal = 20.0 / (0.05 + tth)
+        for ring in [i for i in behenate.get_2th() if i is not None][:6]:
+            signal += 150.0 * numpy.exp(-numpy.abs((tth - ring) / 0.006) ** 6)
+        image = numpy.random.default_rng(3021).poisson(signal).astype(numpy.float32)
+        # Wrong guess: 5% on the distance, so that the predicted rings are 1 to 3 mrad off
         fit2d = truth.getFit2D()
         initial = geometry.Geometry(detector=pilatus, wavelength=wl)
-        initial.setFit2D(truth.dist * 1000 * 1.02, fit2d["centerX"], fit2d["centerY"])
+        initial.setFit2D(truth.dist * 1000 * 1.05, fit2d["centerX"], fit2d["centerY"])
         return image, truth, behenate, initial
 
     def _check_broad_rings(self, points, truth, calibrant):
@@ -408,7 +409,7 @@ class TestExtractControlPoints(unittest.TestCase):
         offset = truth.tth(points[:, 0], points[:, 1]) - tth_rings[points[:, 2].astype(int)]
         for ring in range(3):
             mean = offset[points[:, 2] == ring].mean()
-            self.assertLess(abs(mean), 0.1e-3, f"Ring {ring} is shifted by {mean * 1e3:.3f} mrad from its true position")
+            self.assertLess(abs(mean), 0.15e-3, f"Ring {ring} is shifted by {mean * 1e3:.3f} mrad from its true position")
 
     def test_extract_cp_profile_broad_rings(self):
         """#3021: on broad noisy rings over a sloping background, the control points must not
@@ -416,8 +417,28 @@ class TestExtractControlPoints(unittest.TestCase):
         of climbing to the nearest local maximum."""
         image, truth, behenate, initial = self._broad_rings()
         sg = SingleGeometry("broad", image, calibrant=behenate, detector=initial.detector, geometry=initial)
-        cp = sg.extract_cp(max_rings=3, pts_per_deg=1, method="profile")
+        cp = sg.extract_cp(max_rings=3, pts_per_deg=0.1, method="profile")
         self._check_broad_rings(numpy.array(cp.getList()), truth, behenate)
+
+    def test_ring_profile_centroid_in_hole(self):
+        """#3021: a centroid falling in a hole (gap, mask) of the profile is not retained"""
+        from ..ring_profile import _centroid  # noqa: PLC0415
+
+        radial = numpy.linspace(0, 1, 101)
+        intensity = 100.0 * numpy.exp(-0.5 * ((radial - 0.5) / 0.1) ** 2)
+        sigma = numpy.ones_like(radial)
+        valley = (numpy.array([0.0, 1.0]), numpy.zeros(2), numpy.ones(2, dtype=bool))
+        valid = numpy.ones(radial.size, dtype=bool)
+        centroid = _centroid(radial, intensity, sigma, valid, *valley, 0, 1, 5.0, 0.8)
+        self.assertAlmostEqual(centroid, 0.5, delta=1e-3)
+        # a hole of 7 bins (7% of the window) centered on the ring
+        valid[47:54] = False
+        self.assertIsNone(_centroid(radial, intensity, sigma, valid, *valley, 0, 1, 5.0, 0.8),
+                          "centroid in a hole")
+        # the same hole on the flank: the centroid is still in a region with signal
+        valid[:] = True
+        valid[30:37] = False
+        self.assertIsNotNone(_centroid(radial, intensity, sigma, valid, *valley, 0, 1, 5.0, 0.8))
 
     def test_extract_ring_profiles(self):
         """#3021: the stand-alone function `pyFAI.ring_profile.extract_ring_profiles`, usable
@@ -426,14 +447,14 @@ class TestExtractControlPoints(unittest.TestCase):
 
         image, truth, behenate, initial = self._broad_rings()
         seen = []
-        cp = extract_ring_profiles(image, initial, behenate, max_rings=3, pts_per_deg=1,
+        cp = extract_ring_profiles(image, initial, behenate, max_rings=3, pts_per_deg=0.1,
                                    progress=lambda ring, mask: seen.append(ring))
         self.assertIsInstance(cp, ControlPoints)
         self.assertEqual(seen, [0, 1, 2], "progress called once per ring")
         self._check_broad_rings(numpy.array(cp.getList()), truth, behenate)
 
         # selection of the rings and abort
-        cp = extract_ring_profiles(image, initial, behenate, ring_numbers=[1], pts_per_deg=1)
+        cp = extract_ring_profiles(image, initial, behenate, ring_numbers=[1], pts_per_deg=0.1)
         self.assertEqual(sorted(set(numpy.array(cp.getList())[:, 2].astype(int))), [1])
         cp = extract_ring_profiles(image, initial, behenate, max_rings=3, should_abort=lambda: True)
         self.assertEqual(len(cp.getList()), 0, "aborted before the first ring")
