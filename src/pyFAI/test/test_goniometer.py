@@ -32,7 +32,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jérôme.Kieffer@esrf.fr"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "16/12/2026"
+__date__ = "18/12/2026"
 
 import logging
 import math
@@ -133,6 +133,28 @@ class TestTranslation(unittest.TestCase):
     def test_evaluate(self):
         param = self.gt([1, 2, 3, 4, 5, 6, 7], (0, 0))
         self.assertEqual(param, PoniParam(2, 3, 4, 5, 7, 0))
+
+    def test_bug_3028(self):
+        """#3028: shared/temporary variables (`definitions`), defined as
+        expressions of the parameters and positions, re-used by the formulas"""
+        scale, offset, alpha, p1, p2 = 2.0, 1.0, 0.5, 0.1, 0.2
+        gt = GeometryTranslation(pos_names=["pos"],
+                                 param_names=["scale", "offset", "alpha", "poni1_ref", "poni2_ref"],
+                                 dist_expr="1.0",
+                                 poni1_expr="poni1_ref + actual * cos(alpha)",
+                                 poni2_expr="poni2_ref + actual * sin(alpha)",
+                                 rot1_expr="0.0", rot2_expr="0.0", rot3_expr="0.0",
+                                 # the second definition depends on the first one
+                                 definitions={"actual": "pos * scale + offset",
+                                              "twice": "2 * actual",
+                                              "half_pi": math.pi / 2})
+        res = gt([scale, offset, alpha, p1, p2], 3.0)
+        actual = 3.0 * scale + offset
+        self.assertAlmostEqual(res.poni1, p1 + actual * math.cos(alpha), 10)
+        self.assertAlmostEqual(res.poni2, p2 + actual * math.sin(alpha), 10)
+        # definitions are serialized and restored
+        gt2 = GeometryTranslation(**gt.to_dict())
+        self.assertEqual(gt2([scale, offset, alpha, p1, p2], 3.0), res)
 
 
     def test_extended(self):

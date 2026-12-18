@@ -1,5 +1,5 @@
 :Author: Jérôme Kieffer
-:Date: 16/12/2026
+:Date: 18/12/2026
 :Keywords: changelog
 
 Change-log of versions
@@ -30,6 +30,7 @@ Change-log of versions
       * `HDF5Writer` and `AzintWriter` gain `accumulators=False`: when set, `sum_signal`, `sum_variance`, `sum_normalization`,
         `sum_normalization2` (and `sum_crossed`, once computed) of each frame are stored as float32 stacks compressed with ZFP (lossless)
         in the NXcollection `accumulators` of the NXdata, also available as `pyFAI-integrate --accumulators` (#2982)
+      * Goniometer transformations gain `definitions`: named intermediate values (numbers or expressions of the parameters and positions) shared by the formulas of the geometry, replacing `constants`, which is deprecated (#3028)
 
     - Bug fixes:
       * Fix `ControlPoints.append` failing with numpy arrays of points, and sharing the caller's list instead of copying it (#3023)
