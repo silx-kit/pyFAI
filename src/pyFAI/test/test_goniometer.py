@@ -376,6 +376,68 @@ class TestExtractControlPoints(unittest.TestCase):
         self.assertAlmostEqual(ai.poni1, truth.poni1, delta=2e-6, msg="poni1 after refinement")
         self.assertAlmostEqual(ai.poni2, truth.poni2, delta=2e-6, msg="poni2 after refinement")
 
+    @staticmethod
+    def _broad_rings():
+        """Simulated AgBh on a Pilatus300k, broad noisy rings over a sloping background (#3021)
+
+        :return: image, exact geometry, calibrant, wrong geometry (+2% on the distance)
+        """
+        wl = 1e-10
+        pilatus = detectors.detector_factory("Pilatus300k")
+        behenate = CALIBRANT_FACTORY("AgBh")
+        behenate.wavelength = wl
+        truth = AzimuthalIntegrator(dist=0.25,
+                                    poni1=pilatus.shape[0] * pilatus.pixel1 * 0.4,
+                                    poni2=pilatus.shape[1] * pilatus.pixel2 * 0.4,
+                                    detector=pilatus, wavelength=wl)
+        tth = truth.center_array(unit="2th_rad", scale=False)
+        # FWHM of 0.5 deg (8.7 mrad, i.e. 12 pixels), background decreasing with the angle
+        background = 20.0 / (0.05 + tth)
+        image = behenate.fake_calibration_image(truth, Imax=300.0, resolution=0.5) + background
+        image = numpy.random.default_rng(3021).poisson(image).astype(numpy.float32)
+        # Wrong guess: 2% on the distance, so that the predicted rings are about 1.5 mrad off
+        fit2d = truth.getFit2D()
+        initial = geometry.Geometry(detector=pilatus, wavelength=wl)
+        initial.setFit2D(truth.dist * 1000 * 1.02, fit2d["centerX"], fit2d["centerY"])
+        return image, truth, behenate, initial
+
+    def _check_broad_rings(self, points, truth, calibrant):
+        """Every ring must be centered on its true position, whatever the starting geometry"""
+        self.assertEqual(sorted(set(points[:, 2].astype(int))), [0, 1, 2], "3 rings extracted")
+        tth_rings = numpy.array([i for i in calibrant.get_2th() if i is not None])
+        offset = truth.tth(points[:, 0], points[:, 1]) - tth_rings[points[:, 2].astype(int)]
+        for ring in range(3):
+            mean = offset[points[:, 2] == ring].mean()
+            self.assertLess(abs(mean), 0.1e-3, f"Ring {ring} is shifted by {mean * 1e3:.3f} mrad from its true position")
+
+    def test_extract_cp_profile_broad_rings(self):
+        """#3021: on broad noisy rings over a sloping background, the control points must not
+        follow the (wrong) starting geometry: `method="profile"` fits the radial profile instead
+        of climbing to the nearest local maximum."""
+        image, truth, behenate, initial = self._broad_rings()
+        sg = SingleGeometry("broad", image, calibrant=behenate, detector=initial.detector, geometry=initial)
+        cp = sg.extract_cp(max_rings=3, pts_per_deg=1, method="profile")
+        self._check_broad_rings(numpy.array(cp.getList()), truth, behenate)
+
+    def test_extract_ring_profiles(self):
+        """#3021: the stand-alone function `pyFAI.ring_profile.extract_ring_profiles`, usable
+        without `SingleGeometry` (calib2, calib...), with its progress and abort callbacks."""
+        from ..ring_profile import extract_ring_profiles  # noqa: PLC0415
+
+        image, truth, behenate, initial = self._broad_rings()
+        seen = []
+        cp = extract_ring_profiles(image, initial, behenate, max_rings=3, pts_per_deg=1,
+                                   progress=lambda ring, mask: seen.append(ring))
+        self.assertIsInstance(cp, ControlPoints)
+        self.assertEqual(seen, [0, 1, 2], "progress called once per ring")
+        self._check_broad_rings(numpy.array(cp.getList()), truth, behenate)
+
+        # selection of the rings and abort
+        cp = extract_ring_profiles(image, initial, behenate, ring_numbers=[1], pts_per_deg=1)
+        self.assertEqual(sorted(set(numpy.array(cp.getList())[:, 2].astype(int))), [1])
+        cp = extract_ring_profiles(image, initial, behenate, max_rings=3, should_abort=lambda: True)
+        self.assertEqual(len(cp.getList()), 0, "aborted before the first ring")
+
 
 @unittest.skipUnless(numexpr, "Numexpr package is missing")
 class TestLeastSquaresRefinement(unittest.TestCase):
