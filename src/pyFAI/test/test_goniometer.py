@@ -155,6 +155,9 @@ class TestTranslation(unittest.TestCase):
         # definitions are serialized and restored
         gt2 = GeometryTranslation(**gt.to_dict())
         self.assertEqual(gt2([scale, offset, alpha, p1, p2], 3.0), res)
+        # definitions are shown by repr
+        self.assertIn("actual= pos * scale + offset", repr(gt))
+        self.assertIn("twice= 2 * actual", repr(gt))
 
     def test_file_version_3028(self):
         """#3028: the file format v3 is only written when needed, v2 otherwise"""

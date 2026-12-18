@@ -178,6 +178,15 @@ class _DefinitionsMixin:
                 self.variables[name] = value
             known.add(name)
 
+    def _repr_definitions(self):
+        """Lines describing the definitions, for `__repr__`
+
+        :return: list of strings, empty if there is no definition
+        """
+        if not self.definitions:
+            return []
+        return ["    definitions:"] + [f"        {name}= {value}" for name, value in self.definitions.items()]
+
     def _evaluate_definitions(self, variables):
         """Evaluate, in order, the definitions which are expressions
 
@@ -298,8 +307,9 @@ class GeometryTransformation(_DefinitionsMixin):
         return PoniParam(**res)
 
     def __repr__(self):
-        res = [f"GeometryTransformation with param: {self.param_names} and pos: {self.pos_names}",
-               f"    dist= {self.dist_expr}",
+        res = [f"GeometryTransformation with param: {self.param_names} and pos: {self.pos_names}"]
+        res += self._repr_definitions()
+        res += [f"    dist= {self.dist_expr}",
                f"    poni1= {self.poni1_expr}",
                f"    poni2= {self.poni2_expr}",
                f"    rot1= {self.rot1_expr}",
@@ -418,6 +428,7 @@ class ExtendedTransformation(_DefinitionsMixin):
 
     def __repr__(self):
         res = [f"{self.__class__.__name__} with param: {self.param_names} and pos: {self.pos_names}", ]
+        res += self._repr_definitions()
         for name, expr in self.expressions.items():
             res.append(f"    {name}= {expr}")
         return os.linesep.join(res)
