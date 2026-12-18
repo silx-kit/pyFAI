@@ -156,6 +156,56 @@ class TestTranslation(unittest.TestCase):
         gt2 = GeometryTranslation(**gt.to_dict())
         self.assertEqual(gt2([scale, offset, alpha, p1, p2], 3.0), res)
 
+    def test_file_version_3028(self):
+        """#3028: the file format v3 is only written when needed, v2 otherwise"""
+        kwargs = {"param_names": ["a"], "dist_expr": "k * a", "poni1_expr": "0", "poni2_expr": "0",
+                  "rot1_expr": "0", "rot2_expr": "0", "rot3_expr": "0"}
+        # numerical definitions only: v2, with the legacy key, readable by older pyFAI
+        gt = GeometryTranslation(definitions={"k": 3.0}, **kwargs)
+        dico = Goniometer([2.0], gt, "pilatus100k").to_dict()
+        self.assertEqual(dico["content"], "Goniometer calibration v2")
+        self.assertEqual(dico["trans_function"]["constants"], {"k": 3.0})
+        self.assertNotIn("definitions", dico["trans_function"])
+        self.assertEqual(Goniometer.sload_from_dict(dico).trans_function([2.0], 0).dist, 6.0)
+        # no definition at all: v2 as well
+        gt = GeometryTranslation(**kwargs | {"dist_expr": "a"})
+        self.assertEqual(Goniometer([2.0], gt, "pilatus100k").to_dict()["content"],
+                         "Goniometer calibration v2")
+        # an expression: v3
+        gt = GeometryTranslation(definitions={"k": "3 * a"}, **kwargs)
+        dico = Goniometer([2.0], gt, "pilatus100k").to_dict()
+        self.assertEqual(dico["content"], "Goniometer calibration v3")
+        self.assertEqual(dico["trans_function"]["definitions"], {"k": "3 * a"})
+        self.assertNotIn("constants", dico["trans_function"])
+        self.assertEqual(Goniometer.sload_from_dict(dico).trans_function([2.0], 0).dist, 12.0)
+
+    def test_definitions_errors_and_legacy(self):
+        """#3028: `constants` is a deprecated alias of `definitions`"""
+        kwargs = {"param_names": ["a"], "dist_expr": "k * a", "poni1_expr": "0", "poni2_expr": "0",
+                  "rot1_expr": "0", "rot2_expr": "0", "rot3_expr": "0"}
+        with mock.patch("pyFAI.goniometer.deprecated_warning") as warn:
+            gt = GeometryTranslation(constants={"k": 3.0}, **kwargs)
+        warn.assert_called_once()
+        self.assertEqual(gt([2.0], 0).dist, 6.0)
+        self.assertEqual(gt.to_dict()["definitions"], {"k": 3.0})
+        self.assertNotIn("constants", gt.to_dict())
+        with self.assertRaises(RuntimeError):  # both given
+            GeometryTranslation(constants={"k": 3.0}, definitions={"k": 3.0}, **kwargs)
+        with self.assertRaises(RuntimeError):  # name used by a parameter
+            GeometryTranslation(definitions={"a": 3.0}, **kwargs)
+        with self.assertRaises(RuntimeError):  # forward reference
+            GeometryTranslation(definitions={"k": "later * 2", "later": 1.0}, **kwargs)
+        # files written before #3028 hold the definitions under "constants"
+        dico = gt.to_dict()
+        dico["constants"] = dico.pop("definitions")
+        with mock.patch("pyFAI.goniometer.deprecated_warning") as warn:
+            funct = Goniometer.sload_from_dict({"content": Goniometer.file_version,
+                                                "trans_function": dico,
+                                                "param": [2.0],
+                                                "detector": "Pilatus100k"}).trans_function
+        warn.assert_not_called()
+        self.assertEqual(funct([2.0], 0).dist, 6.0)
+
 
     def test_extended(self):
         jsons = """

@@ -33,7 +33,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@ESRF.eu"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "16/12/2026"
+__date__ = "18/12/2026"
 __status__ = "development"
 __docformat__ = 'restructuredtext'
 
@@ -59,6 +59,7 @@ from .multi_geometry import MultiGeometry
 from .units import CHI_RAD, TTH_RAD, CONST_hc, CONST_q
 from .utils import StringTypes
 from .utils.decorators import deprecated
+from .utils.decorators import deprecated_warning
 from .utils.mathutil import ThreadLocalNumExpr
 
 logger = logging.getLogger(__name__)
@@ -136,7 +137,58 @@ class BaseTransformation:
         raise RuntimeError("BaseTransformation is not serializable")
 
 
-class GeometryTransformation:
+class _DefinitionsMixin:
+    """Handle the `definitions` of a transformation: named values shared by the
+    formulas, either numbers or expressions of the parameters, the positions
+    and the definitions previously declared (#3028).
+    """
+
+    def _init_definitions(self, definitions, constants):
+        """Fill `self.definitions` and `self.variables` (the numerical definitions)
+        and compile the definitions which are expressions.
+
+        Must be called once `self.variables` holds the built-in values (`pi`...)
+        and `self.param_names` and `self.pos_names` are set.
+
+        :param definitions: dict name -> number or expression (str)
+        :param constants: deprecated alias of `definitions`
+        """
+        if constants is not None:
+            if definitions is not None:
+                raise RuntimeError("`constants` is a deprecated alias of `definitions`: do not provide both")
+            deprecated_warning("Argument", "constants", replacement="definitions",
+                               since_version="2026.12", only_once=True,
+                               skip_backtrace_count=2)
+            definitions = constants
+        self.definitions = OrderedDict(definitions) if definitions else OrderedDict()
+        self.definition_codes = OrderedDict()
+        known = set(self.variables) | set(self.param_names) | set(self.pos_names)
+        for key in self.param_names + self.pos_names:
+            if key in self.definitions:
+                raise RuntimeError(f"The keyword `{key}` is already defined, please chose another variable name")
+        for name, value in self.definitions.items():
+            if isinstance(value, str):
+                code = ThreadLocalNumExpr(value)
+                unknown = [i for i in code.input_names if i not in known]
+                if unknown:
+                    raise RuntimeError(f"Definition `{name}` uses undefined variable(s) {unknown}: "
+                                       "definitions can only use parameters, positions and previous definitions")
+                self.definition_codes[name] = code
+            else:
+                self.variables[name] = value
+            known.add(name)
+
+    def _evaluate_definitions(self, variables):
+        """Evaluate, in order, the definitions which are expressions
+
+        :param variables: dict with the parameters and positions, updated in place
+        """
+        for name, code in self.definition_codes.items():
+            signa = [variables.get(i, numpy.nan) for i in code.input_names]
+            variables[name] = float(code(*signa).item())
+
+
+class GeometryTransformation(_DefinitionsMixin):
     """This class, once instantiated, behaves like a function (via the __call__
     method). It is responsible for taking any input geometry and translate it
     into a set of parameters compatible with pyFAI, i.e. a tuple with:
@@ -146,8 +198,8 @@ class GeometryTransformation:
 
     def __init__(self, dist_expr, poni1_expr, poni2_expr,
                  rot1_expr, rot2_expr, rot3_expr,
-                 param_names, pos_names=None, constants=None,
-                 content=None):
+                 param_names, pos_names=None, definitions=None,
+                 content=None, constants=None):
         """Constructor of the class
 
         :param dist_expr: formula (as string) providing with the dist
@@ -158,9 +210,11 @@ class GeometryTransformation:
         :param rot3_expr: formula (as string) providing with the rot3
         :param param_names: list of names of the parameters used in the model
         :param pos_names: list of motor names for gonio with >1 degree of freedom
-        :param constants: a dictionary with some constants the user may want to use
+        :param definitions: a dictionary (evaluated in order) with named values the formulas can use:
+                            numbers or expressions of the parameters, positions and previous definitions
         :param content: Should be None or the name of the class (may be used
                         in the future to dispatch to multiple derivative classes)
+        :param constants: deprecated, use `definitions`
         """
         if content is not None and content not in (self.__class__.__name__, "GeometryTransformation"):
             raise RuntimeError("Ensures we use the constructor of the right class")
@@ -181,14 +235,12 @@ class GeometryTransformation:
             self.expressions["rot3"] = rot3_expr
 
         self.variables = {"pi": numpy.pi}
-        if constants is not None:
-            self.variables.update(constants)
-
         self.param_names = tuple(param_names)
         if pos_names is not None:
             self.pos_names = tuple(pos_names)
         else:
             self.pos_names = ("pos",)
+        self._init_definitions(definitions, constants)
         for key in self.param_names + self.pos_names:
             if key in self.variables:
                 raise RuntimeError(f"The keyword `{key}` is already defined, please chose another variable name")
@@ -238,6 +290,7 @@ class GeometryTransformation:
         else:
             for name, value in zip(self.pos_names, pos):
                 variables[name] = value
+        self._evaluate_definitions(variables)
         for name, code in self.codes.items():
             signa = [variables.get(name, numpy.nan) for name in code.input_names]
             res[name] = float(code(*signa).item())
@@ -267,18 +320,11 @@ class GeometryTransformation:
                            ("rot2_expr", self.rot2_expr),
                            ("rot3_expr", self.rot3_expr),
                            ])
-        constants = OrderedDict()
-        for key, val in self.variables.items():
-            if key in self.param_names:
-                continue
-            if self.pos_names and key in self.pos_names:
-                continue
-            constants[key] = val
-        res["constants"] = constants
+        res["definitions"] = OrderedDict(self.definitions)
         return res
 
 
-class ExtendedTransformation:
+class ExtendedTransformation(_DefinitionsMixin):
     """This class behaves like GeometryTransformation and extends transformation
     to the wavelength parameter.
 
@@ -287,8 +333,8 @@ class ExtendedTransformation:
 
     def __init__(self, dist_expr=None, poni1_expr=None, poni2_expr=None,
                  rot1_expr=None, rot2_expr=None, rot3_expr=None, wavelength_expr=None,
-                 param_names=None, pos_names=None, constants=None,
-                 content=None):
+                 param_names=None, pos_names=None, definitions=None,
+                 content=None, constants=None):
         """Constructor of the class
 
         :param dist_expr: formula (as string) providing with the dist
@@ -300,9 +346,11 @@ class ExtendedTransformation:
         :param wavelength_expr: formula (as a string) to calculate wavelength used in angstrom
         :param param_names: list of names of the parameters used in the model
         :param pos_names: list of motor names for gonio with >1 degree of freedom
-        :param constants: a dictionary with some constants the user may want to use
+        :param definitions: a dictionary (evaluated in order) with named values the formulas can use:
+            numbers or expressions of the parameters, positions and previous definitions
         :param content: Should be None or the name of the class (may be used
             in the future to dispatch to multiple derivative classes)
+        :param constants: deprecated, use `definitions`
         """
         if content is not None and content not in (self.__class__.__name__, "ExtendedTransformation"):
             raise RuntimeError("Ensures we use the constructor of the right class")
@@ -328,13 +376,12 @@ class ExtendedTransformation:
         self.variables = {"pi": numpy.pi,
                           "hc": CONST_hc,
                           "q": CONST_q}
-        if constants is not None:
-            self.variables.update(constants)
         self.param_names = tuple(param_names) if param_names is not None else ()
         if pos_names is not None:
             self.pos_names = tuple(pos_names)
         else:
             self.pos_names = ("pos",)
+        self._init_definitions(definitions, constants)
         for key in self.param_names + self.pos_names:
             if key in self.variables:
                 raise RuntimeError("The keyword `%s` is already defined, please chose another variable name", key)
@@ -362,6 +409,7 @@ class ExtendedTransformation:
         else:
             for name, value in zip(self.pos_names, pos):
                 variables[name] = value
+        self._evaluate_definitions(variables)
         for name, code in self.codes.items():
             signa = [variables.get(name, numpy.nan) for name in code.input_names]
             res[name] = float(code(*signa).item())
@@ -383,18 +431,31 @@ class ExtendedTransformation:
                            ])
         for name, expr in self.expressions.items():
             res[name + "_expr"] = expr
-        constants = OrderedDict()
-        for key, val in self.variables.items():
-            if key in self.param_names:
-                continue
-            if self.pos_names and key in self.pos_names:
-                continue
-            constants[key] = val
-        res["constants"] = constants
+        res["definitions"] = OrderedDict(self.definitions)
         return res
 
 
 GeometryTranslation = GeometryTransformation
+
+
+def _transformation_from_dict(tansfun: dict):
+    """Build the transformation function from its serialized description.
+
+    Files written before #3028 hold the `definitions` under the key `constants`:
+    they are read silently.
+
+    :param tansfun: the `trans_function` entry of the JSON file (modified in place)
+    :return: GeometryTransformation or ExtendedTransformation instance
+    """
+    if "constants" in tansfun and "definitions" not in tansfun:
+        tansfun["definitions"] = tansfun.pop("constants")
+    content = tansfun.pop("content", None)
+    # May be adapted for other classes of GeometryTransformation functions
+    if content is None or content in ("GeometryTranslation", "GeometryTransformation"):
+        return GeometryTransformation(**tansfun)
+    if content == "ExtendedTransformation":
+        return ExtendedTransformation(**tansfun)
+    raise RuntimeError(f"content={content}, not in in (GeometryTranslation, GeometryTransformation, ExtendedTransformation)")
 
 
 class Goniometer:
@@ -404,7 +465,13 @@ class Goniometer:
 
     _file_version_1_1 = "Goniometer calibration v1.1"
 
-    file_version = "Goniometer calibration v2"
+    _file_version_2 = "Goniometer calibration v2"
+
+    # Latest version of the file format: only written when the goniometer needs it
+    # (definitions which are expressions, #3028), v2 is written otherwise to stay
+    # readable by older versions of pyFAI.
+    file_version = "Goniometer calibration v3"
+    _readable_versions = (file_version, _file_version_2, _file_version_1_1)
 
     def __init__(self, param, trans_function, detector="Detector",
                  wavelength=None, param_names=None, pos_names=None):
@@ -516,7 +583,18 @@ class Goniometer:
 
         :return: Ordered dictionary
         """
-        dico = OrderedDict([("content", self.file_version)])
+        trans_dict = None
+        if "to_dict" in dir(self.trans_function):
+            trans_dict = self.trans_function.to_dict()
+        definitions = (trans_dict or {}).get("definitions", {})
+        if any(isinstance(value, str) for value in definitions.values()):
+            version = self.file_version  # v3: expressions in definitions
+        else:
+            version = self._file_version_2
+            if trans_dict is not None and "definitions" in trans_dict:
+                # v2 only knows numerical `constants`
+                trans_dict["constants"] = trans_dict.pop("definitions")
+        dico = OrderedDict([("content", version)])
 
         dico["detector"] = self.detector.name
         dico["detector_config"] = self.detector.get_config()
@@ -528,8 +606,8 @@ class Goniometer:
             dico["param_names"] = self.nt_param._fields
         if "_fields" in dir(self.nt_pos):
             dico["pos_names"] = self.nt_pos._fields
-        if "to_dict" in dir(self.trans_function):
-            dico["trans_function"] = self.trans_function.to_dict()
+        if trans_dict is not None:
+            dico["trans_function"] = trans_dict
         else:
             logger.warning("trans_function is not serializable")
         return dico
@@ -575,21 +653,10 @@ class Goniometer:
         if "trans_function" not in dico:
             raise RuntimeError("No translation function defined in JSON file")
         file_version = dico["content"]
-        if file_version not in [cls.file_version, cls._file_version_1_1]:
+        if file_version not in cls._readable_versions:
             raise RuntimeError("JSON file contains a goniometer calibration")
         detector = cls._get_detector_from_dict(dico)
-        tansfun = dico.get("trans_function", {})
-        if "content" in tansfun:
-            content = tansfun.pop("content")
-            # May be adapted for other classes of GeometryTransformation functions
-            if content in ("GeometryTranslation", "GeometryTransformation"):
-                funct = GeometryTransformation(**tansfun)
-            elif content == "ExtendedTransformation":
-                funct = ExtendedTransformation(**tansfun)
-            else:
-                raise RuntimeError(f"content={content}, not in in (GeometryTranslation, GeometryTransformation, ExtendedTransformation)")
-        else:  # assume GeometryTransformation
-            funct = GeometryTransformation(**tansfun)
+        funct = _transformation_from_dict(dico.get("trans_function", {}))
 
         gonio = cls(param=dico.get("param", []),
                     trans_function=funct,
@@ -1185,23 +1252,12 @@ class GoniometerRefinement(Goniometer):
         """
         with open(filename) as f:
             dico = json.load(f)
-        if dico["content"] != cls.file_version:
+        if dico["content"] not in cls._readable_versions:
             raise RuntimeError("JSON file contains a goniometer calibration")
         if "trans_function" not in dico:
             raise RuntimeError("No translation function defined in JSON file")
         detector = cls._get_detector_from_dict(dico)
-        tansfun = dico.get("trans_function", {})
-        if "content" in tansfun:
-            content = tansfun.pop("content")
-            # May be adapted for other classes of GeometryTransformation functions
-            if content in ("GeometryTranslation", "GeometryTransformation"):
-                funct = GeometryTransformation(**tansfun)
-            elif content == "ExtendedTransformation":
-                funct = ExtendedTransformation(**tansfun)
-            else:
-                raise RuntimeError(f"content= {content}, not in in (GeometryTranslation, GeometryTransformation, ExtendedTranformation)")
-        else:  # assume GeometryTransformation
-            funct = GeometryTransformation(**tansfun)
+        funct = _transformation_from_dict(dico.get("trans_function", {}))
 
         gonio = cls(param=dico.get("param", []),
                     trans_function=funct,
