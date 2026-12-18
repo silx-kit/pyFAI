@@ -421,24 +421,35 @@ class TestExtractControlPoints(unittest.TestCase):
         self._check_broad_rings(numpy.array(cp.getList()), truth, behenate)
 
     def test_ring_profile_centroid_in_hole(self):
-        """#3021: a centroid falling in a hole (gap, mask) of the profile is not retained"""
+        """#3021: the centroid is calculated on the peak (above half of the maximum): holes (gap, mask)
+        elsewhere do not matter, a hole in the peak makes the measure rejected"""
         from ..ring_profile import _centroid  # noqa: PLC0415
 
         radial = numpy.linspace(0, 1, 101)
         intensity = 100.0 * numpy.exp(-0.5 * ((radial - 0.5) / 0.1) ** 2)
         sigma = numpy.ones_like(radial)
         valley = (numpy.array([0.0, 1.0]), numpy.zeros(2), numpy.ones(2, dtype=bool))
+
+        def centroid(valid):
+            return _centroid(radial, intensity, sigma, valid, *valley, 0, 1, 5.0)
+
         valid = numpy.ones(radial.size, dtype=bool)
-        centroid = _centroid(radial, intensity, sigma, valid, *valley, 0, 1, 5.0, 0.8)
-        self.assertAlmostEqual(centroid, 0.5, delta=1e-3)
-        # a hole of 7 bins (7% of the window) centered on the ring
+        self.assertAlmostEqual(centroid(valid), 0.5, delta=1e-3)
+        # a hole of 7 bins centered on the ring
         valid[47:54] = False
-        self.assertIsNone(_centroid(radial, intensity, sigma, valid, *valley, 0, 1, 5.0, 0.8),
-                          "centroid in a hole")
-        # the same hole on the flank: the centroid is still in a region with signal
+        self.assertIsNone(centroid(valid), "centroid in a hole")
+        # a hole on the flank of the peak (above half of the maximum)
         valid[:] = True
-        valid[30:37] = False
-        self.assertIsNotNone(_centroid(radial, intensity, sigma, valid, *valley, 0, 1, 5.0, 0.8))
+        valid[40:44] = False
+        self.assertIsNone(centroid(valid), "peak truncated by a hole")
+        # a large hole far from the peak (a quarter of the window) does not disturb the centroid
+        valid[:] = True
+        valid[2:27] = False
+        valid[80:98] = False
+        self.assertAlmostEqual(centroid(valid), 0.5, delta=1e-3)
+        # a maximum on the border of the window is not a peak
+        valid[:] = True
+        self.assertIsNone(_centroid(radial, 100.0 - 50 * radial, sigma, valid, *valley, 0, 1, 5.0))
 
     def test_extract_ring_profiles(self):
         """#3021: the stand-alone function `pyFAI.ring_profile.extract_ring_profiles`, usable

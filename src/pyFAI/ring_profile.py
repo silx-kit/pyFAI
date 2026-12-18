@@ -34,7 +34,9 @@ in the 2D-integrated image ("cake") calculated with the approximate geometry:
    smoothed profile) in every azimuthal sector. Before the first ring, the "valley" is the point
    half way between 0 and the ring; after the last one, it is the mirror image of this rule.
 2. The valleys are interpolated into a continuous background, which is subtracted.
-3. The centroid of every ring, between its two valleys, is the measured 2theta.
+3. The centroid of every ring is the measured 2theta. It is calculated on the peak only (contiguous
+   bins above half of the maximum), which has to be complete: a peak truncated by a hole (mask, gap)
+   is rejected.
 4. The position of the centroid is projected back on the detector with the same approximate geometry.
 
 A sector is rejected when one of its two valleys does not exist (not found, masked,
@@ -155,8 +157,7 @@ def extract_ring_profiles(image: numpy.ndarray,
                           should_abort: Callable[[], bool] | None = None,
                           min_snr: float = 5.0,
                           smoothing: int = 5,
-                          valley_margin: float = 0.1,
-                          min_fraction: float = 0.8) -> ControlPoints:
+                          valley_margin: float = 0.25) -> ControlPoints:
     """Extract control points from the radial profile of the rings, in azimuthal sectors.
 
     The geometry is only used to build the cake and to project the result back on the detector:
@@ -173,10 +174,9 @@ def extract_ring_profiles(image: numpy.ndarray,
     :param progress: optional callback `progress(ring_index, ring_mask)` called before each ring;
         `ring_mask` is a boolean image of the 2theta range of the ring
     :param should_abort: optional callback returning True to stop (the points already extracted are returned)
-    :param min_snr: minimum signal-to-noise ratio of the ring (sum of the signal over its noise) in a sector
+    :param min_snr: minimum signal-to-noise ratio of a ring (sum of the signal of its peak over the noise) in a sector
     :param smoothing: width (in radial bins) of the running mean used to locate the valleys
     :param valley_margin: fraction of the distance between two rings ignored on both sides when searching a valley
-    :param min_fraction: minimum fraction of valid bins between the two valleys of a ring
     :return: `ControlPoints`, the number of the ring is its index in the sorted 2theta of the calibrant
     """
     image = numpy.asarray(image)
@@ -247,7 +247,7 @@ def extract_ring_profiles(image: numpy.ndarray,
         targets_tth, targets_chi = [], []
         for sector in numpy.flatnonzero(both):
             tth = _centroid(radial, intensity[sector], sigma[sector], valid[sector], pos[:, sector],
-                            val[:, sector], ok[:, sector], 0, 1, min_snr, min_fraction)
+                            val[:, sector], ok[:, sector], 0, 1, min_snr, width)
             if tth is not None:
                 targets_tth.append(tth)
                 targets_chi.append(chi_rad[sector])
@@ -308,12 +308,21 @@ def _back_project(ai, ttha, chia, band, tth, chi, tolerance, iterations=3):
     return pos[good]
 
 
-def _centroid(radial, intensity, sigma, valid, pos, val, ok, left, right, min_snr, min_fraction):
-    """Background-subtracted centroid of one ring in one sector, or None when it is not reliable.
+def _centroid(radial, intensity, sigma, valid, pos, val, ok, left, right, min_snr, width=5):
+    """Centroid of one ring in one sector, or None when it is not reliable.
+
+    The background is the interpolation of the valleys. The ring is located at the maximum of the
+    smoothed background-subtracted signal, and its centroid is calculated on the peak only: the
+    contiguous bins above half of the maximum. The measure is rejected when:
+
+    * the maximum is on the border of the window (not a peak),
+    * the peak is truncated by a hole (mask, gap) or by the border of the window,
+    * the signal-to-noise ratio of the peak is too low.
 
     :param pos, val, ok: position, value and validity of the valleys of this sector
     :param left, right: indices of the valleys on both sides of the ring
-    :param min_snr, min_fraction: see `extract_ring_profiles`
+    :param min_snr: minimum signal-to-noise ratio of the peak
+    :param width: width (in bins) of the running mean used to find the maximum
     """
     # Background: continuous interpolation of all the valleys of this sector
     sel = numpy.flatnonzero(ok)
@@ -327,20 +336,37 @@ def _centroid(radial, intensity, sigma, valid, pos, val, ok, left, right, min_sn
         x_valley = pos[sel]
     background = PchipInterpolator(x_valley, val[sel], extrapolate=False)
     inside = (radial >= pos[left]) & (radial <= pos[right])
-    if inside.sum() < 3:
+    use = inside & valid
+    if inside.sum() < 3 or use.sum() < 3:
         return None
-    window = inside & valid
-    if window.sum() < min_fraction * inside.sum():
+    signal = numpy.zeros(radial.size)
+    signal[use] = intensity[use] - background(radial[use])
+    smooth, support = _smooth(signal, use, width)
+
+    # The maximum of the peak, which must not be on the border of the window
+    candidates = numpy.where(use & (support >= 0.5), smooth, -numpy.inf)
+    top = int(candidates.argmax())
+    maximum = candidates[top]
+    window = numpy.flatnonzero(inside)
+    if not numpy.isfinite(maximum) or maximum <= 0 or top <= window[0] or top >= window[-1]:
         return None
-    signal = intensity[window] - background(radial[window])
-    total = signal.sum()
-    noise = numpy.sqrt(numpy.sum(numpy.where(numpy.isfinite(sigma[window]), sigma[window], 0.0) ** 2))
+
+    # The peak: contiguous bins above half of the maximum, closed on both sides by valid bins below it
+    half = maximum / 2.0
+    above = use & (smooth > half)
+    lo = hi = top
+    while lo > 0 and above[lo - 1]:
+        lo -= 1
+    while hi < radial.size - 1 and above[hi + 1]:
+        hi += 1
+    for border in (lo - 1, hi + 1):
+        if border < 0 or border >= radial.size or not (use[border] and smooth[border] <= half):
+            return None  # truncated by a hole or by the window
+    if hi - lo + 1 < 3:
+        return None
+    zone = slice(lo, hi + 1)
+    total = signal[zone].sum()
+    noise = numpy.sqrt(numpy.sum(numpy.where(numpy.isfinite(sigma[zone]), sigma[zone], 0.0) ** 2))
     if not numpy.isfinite(total) or total <= 0 or (noise > 0 and total / noise < min_snr):
         return None
-    centroid = float(numpy.dot(signal, radial[window]) / total)
-    # The centroid must lie in a region with signal, not in a hole (gap, mask): the bin of the
-    # centroid and its two neighbours must be valid, else it is the position of the hole.
-    index = int(numpy.argmin(numpy.abs(radial - centroid)))
-    if index < 1 or index >= radial.size - 1 or not valid[index - 1:index + 2].all():
-        return None
-    return centroid
+    return float(numpy.dot(signal[zone], radial[zone]) / total)
