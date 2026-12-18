@@ -24,7 +24,7 @@
 
 __authors__ = ["V. Valls"]
 __license__ = "MIT"
-__date__ = "25/08/2026"
+__date__ = "18/12/2026"
 
 import logging
 
@@ -64,6 +64,7 @@ class RingExtractorThread(qt.QThread):
         self.__maxRings = None
         self.__ringNumbers = None
         self.__pointPerDegree = None
+        self.__method = "massif"
         self.__peaksModel = None
         self.__geometryModel = None
 
@@ -127,6 +128,12 @@ class RingExtractorThread(qt.QThread):
             self.__ringNumbers = None
         else:
             self.__ringNumbers = [n - 1 for n in ringNumbers]
+
+    def setMethod(self, method):
+        """Specify the extraction method: "massif" (default) or "profile" (radial profile of the rings, #3021)"""
+        if method not in ("massif", "profile"):
+            raise ValueError(f"Unknown extraction method '{method}'")
+        self.__method = method
 
     def setPointPerDegree(self, pointPerDegree):
         """Specify the amount of peak to extract per degree"""
@@ -333,7 +340,7 @@ class RingExtractorThread(qt.QThread):
             rings number contained in this list (the number 0 identify the first
             ring)
         """
-        method = "massif"
+        method = self.__method
         maxRings = self.__maxRings
         ringNumbers = self.__ringNumbers
         pointPerDegree = self.__pointPerDegree
@@ -357,6 +364,14 @@ class RingExtractorThread(qt.QThread):
             raise RuntimeError("_extract expects either peaks xor geometryModel")
 
         self.__geoRef = geoRef
+
+        if method == "profile":
+            from ...ring_profile import extract_ring_profiles  # noqa: PLC0415
+            controlPoints = extract_ring_profiles(self.__image, geoRef, self.__calibrant, mask=self.__mask,
+                                                  ring_numbers=ringNumbers, max_rings=maxRings,
+                                                  pts_per_deg=pointPerDegree,
+                                                  progress=lambda ring, mask: self._updateProcessingLocation(mask))
+            return controlPoints.getList()
 
         peakPicker = PeakPicker(data=self.__image,
                                 mask=self.__mask,
