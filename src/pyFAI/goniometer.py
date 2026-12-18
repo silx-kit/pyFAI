@@ -178,14 +178,20 @@ class _DefinitionsMixin:
                 self.variables[name] = value
             known.add(name)
 
-    def _repr_definitions(self):
-        """Lines describing the definitions, for `__repr__`
+    def __repr__(self):
+        def block(items):
+            width = max(len(name) for name, _ in items)
+            return [f"    {name:<{width}} = {value}" for name, value in items]
 
-        :return: list of strings, empty if there is no definition
-        """
-        if not self.definitions:
-            return []
-        return ["    definitions:"] + [f"        {name}= {value}" for name, value in self.definitions.items()]
+        res = [f"{self.__class__.__name__} with:",
+               f"* Positions: {self.pos_names}",
+               f"* Parameters: {self.param_names}"]
+        if self.definitions:
+            res.append("* Definitions:")
+            res += block(list(self.definitions.items()))
+        res.append("* Finally:")
+        res += block(list(self.expressions.items()))
+        return os.linesep.join(res)
 
     def _evaluate_definitions(self, variables):
         """Evaluate, in order, the definitions which are expressions
@@ -306,17 +312,6 @@ class GeometryTransformation(_DefinitionsMixin):
             # could be done in a single liner but harder to understand !
         return PoniParam(**res)
 
-    def __repr__(self):
-        res = [f"GeometryTransformation with param: {self.param_names} and pos: {self.pos_names}"]
-        res += self._repr_definitions()
-        res += [f"    dist= {self.dist_expr}",
-               f"    poni1= {self.poni1_expr}",
-               f"    poni2= {self.poni2_expr}",
-               f"    rot1= {self.rot1_expr}",
-               f"    rot2= {self.rot2_expr}",
-               f"    rot3= {self.rot3_expr}"]
-        return os.linesep.join(res)
-
     def to_dict(self):
         """Export the instance representation for serialization as a dictionary
         """
@@ -425,13 +420,6 @@ class ExtendedTransformation(_DefinitionsMixin):
             res[name] = float(code(*signa).item())
             # could ne done in a single liner but harder to understand !
         return self.ParamNT(**res)
-
-    def __repr__(self):
-        res = [f"{self.__class__.__name__} with param: {self.param_names} and pos: {self.pos_names}", ]
-        res += self._repr_definitions()
-        for name, expr in self.expressions.items():
-            res.append(f"    {name}= {expr}")
-        return os.linesep.join(res)
 
     def to_dict(self):
         """Export the instance representation for serialization as a dictionary
