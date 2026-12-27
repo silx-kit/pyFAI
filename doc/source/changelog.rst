@@ -1,5 +1,5 @@
 :Author: Jérôme Kieffer
-:Date: 18/12/2026
+:Date: 26/12/2026
 :Keywords: changelog
 
 Change-log of versions
@@ -34,6 +34,7 @@ Change-log of versions
 
     - Bug fixes:
       * Fix `ControlPoints.append` failing with numpy arrays of points, and sharing the caller's list instead of copying it (#3023)
+      * Fix pixels located just below the lower bound of the radial or azimuthal range being counted in the first bin, without pixel splitting or with `bbox` (#2958)
       * Fix the calibrant files read or written under Windows (#2988, #2990)
       * Fix crashes (heap corruption) when pyFAI is used from several threads: integrating with one integrator per thread, combining integration results, sharing a parallax-corrected integrator or a goniometer (#3003)
       * `diff_map` and `diff_tomo` accept absolute Windows paths (with a drive letter) for input files, dark, flat and mask: the drive letter was taken for an URL scheme and dropped
