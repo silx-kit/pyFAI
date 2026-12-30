@@ -19,3 +19,4 @@ Advanced tutorials on goniometer calibration in pyFAI.
    Fit_wavelength/fit_energy
    MX-calibrate/MX-calibrate
    Eccentric-goniometer/Calibrate_eccentric
+   WAXS-stage-goniometer-rigid
