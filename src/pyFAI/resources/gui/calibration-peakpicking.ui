@@ -181,6 +181,37 @@
             </item>
            </widget>
           </item>
+          <item row="5" column="0">
+           <widget class="QLabel" name="_extractionMethodTitle">
+            <property name="text">
+             <string>Extraction method:</string>
+            </property>
+            <property name="buddy">
+             <cstring>_extractionMethod</cstring>
+            </property>
+           </widget>
+          </item>
+          <item row="5" column="1" colspan="2">
+           <widget class="QComboBox" name="_extractionMethod">
+            <property name="toolTip">
+             <string>Massif: local maxima close to the predicted rings (sharp rings).
+Radial profile: centroid of the rings in the radial profile, unbiased for broad rings.</string>
+            </property>
+            <property name="currentIndex">
+             <number>0</number>
+            </property>
+            <item>
+             <property name="text">
+              <string>Local maxima (Massif)</string>
+             </property>
+            </item>
+            <item>
+             <property name="text">
+              <string>Radial profile (broad rings)</string>
+             </property>
+            </item>
+           </widget>
+          </item>
           <item row="3" column="1" colspan="2">
            <widget class="QDoubleSpinBox" name="_numberOfPeakPerDegree">
             <property name="alignment">
@@ -268,6 +299,7 @@
   <tabstop>_maxRingToExtract</tabstop>
   <tabstop>_numberOfPeakPerDegree</tabstop>
   <tabstop>_geometrySource</tabstop>
+  <tabstop>_extractionMethod</tabstop>
   <tabstop>_nextStep</tabstop>
  </tabstops>
  <resources/>

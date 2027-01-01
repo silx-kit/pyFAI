@@ -764,17 +764,30 @@ class SingleGeometry:
         """This method  is in charge of calculating the motor position from metadata/label/..."""
         return self.pos_function(self.metadata)
 
-    def extract_cp(self, max_rings=None, pts_per_deg=1.0, Imin=0):
+    def extract_cp(self, max_rings=None, pts_per_deg=1.0, Imin=0, method="massif"):
         """Performs an automatic keypoint extraction and update the geometry refinement part
 
         :param max_ring: extract at most N rings from the image
         :param pts_per_deg: number of control points per azimuthal degree (increase for better precision)
+        :param Imin: minimum intensity of the peaks (only for method="massif")
+        :param method: "massif" (default, local maxima close to the predicted rings) or "profile"
+            (centroid of the rings in the radial profile, unbiased for broad rings: see `pyFAI.ring_profile`, #3021)
         """
+        if method not in ("massif", "profile"):
+            raise ValueError(f"Unknown method '{method}' for the extraction of control points: 'massif' or 'profile'")
         if self.image is None:
             raise RuntimeError("To perform control point extraction, a data image must be provided: pyFAI.goniometer.SingleGeometry(image=...)")
 
         if not self.wavelength:
             raise RuntimeError("To perform control point extraction, a wavelength must be provided either through the calibrant or through the geometry.")
+
+        if method == "profile":
+            from .ring_profile import extract_ring_profiles  # noqa: PLC0415
+            cp = extract_ring_profiles(self.image, self.geometry_refinement, self.calibrant,
+                                       max_rings=max_rings, pts_per_deg=pts_per_deg)
+            self.control_points = cp
+            self.geometry_refinement.data = numpy.asarray(cp.getList(), dtype=numpy.float64)
+            return cp
 
         if self.massif is None:
             if self.detector:

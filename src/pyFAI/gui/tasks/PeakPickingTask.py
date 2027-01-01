@@ -24,7 +24,7 @@
 
 __authors__ = ["V. Valls"]
 __license__ = "MIT"
-__date__ = "25/08/2026"
+__date__ = "18/12/2026"
 
 import functools
 import logging
@@ -1628,6 +1628,7 @@ class PeakPickingTask(AbstractCalibrationTask):
         extractor.setMaxRings(maxRings)
         extractor.setRingNumbers(ringNumbers)
         extractor.setPointPerDegree(pointPerDegree)
+        extractor.setMethod("profile" if self._extractionMethod.currentIndex() == 1 else "massif")
 
         geometrySourceIndex = self._geometrySource.currentIndex()
         if geometrySourceIndex == FROM_PEAKS:

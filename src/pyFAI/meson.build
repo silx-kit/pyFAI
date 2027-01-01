@@ -36,6 +36,7 @@ py.install_sources(
     'multi_geometry.py',
     'parallax.py',
     'ring_extraction.py',
+    'ring_profile.py',
     'spline.py',
     'units.py',
     'worker.py'],

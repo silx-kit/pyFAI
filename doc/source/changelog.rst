@@ -31,6 +31,7 @@ Change-log of versions
         `sum_normalization2` (and `sum_crossed`, once computed) of each frame are stored as float32 stacks compressed with ZFP (lossless)
         in the NXcollection `accumulators` of the NXdata, also available as `pyFAI-integrate --accumulators` (#2982)
       * Goniometer transformations gain `definitions`: named intermediate values (numbers or expressions of the parameters and positions) shared by the formulas of the geometry, replacing `constants`, which is deprecated. Goniometer files are written as `Goniometer calibration v3` only when a definition is an expression, v2 otherwise (#3028)
+      * `SingleGeometry.extract_cp(method="profile")` extracts the control points of broad rings from the radial profile (background subtracted, centroid of each ring) of an azimuthal integration, instead of climbing to the local maximum closest to the predicted ring (#3021)
 
     - Bug fixes:
       * Fix `ControlPoints.append` failing with numpy arrays of points, and sharing the caller's list instead of copying it (#3023)
