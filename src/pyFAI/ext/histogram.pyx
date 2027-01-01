@@ -38,7 +38,7 @@ Can be replaced by ``silx.math.histogramnd``.
 """
 
 __author__ = "Jérôme Kieffer"
-__date__ = "18/11/2025"
+__date__ = "26/12/2026"
 __license__ = "MIT"
 __copyright__ = "2011-2022, ESRF"
 __contact__ = "jerome.kieffer@esrf.fr"
@@ -126,7 +126,7 @@ def _histogram_omp(pos,
             d = cdata[i]
             a = cpos[i]
             fbin = get_bin_number(a, min0, delta)
-            bin = < int > fbin
+            bin = < int > floor(fbin)
             if bin < 0 or bin >= bins:
                 continue
             thread = _openmp.omp_get_thread_num()
@@ -210,7 +210,7 @@ def _histogram_nomp(pos,
         for i in range(size):
             a = cpos[i]
             fbin = get_bin_number(a, min0, delta)
-            bin = < int > fbin
+            bin = < int > floor(fbin)
             if bin < 0 or bin >= bins:
                 continue
             d = cdata[i]
@@ -375,7 +375,7 @@ def histogram_preproc(pos,
         for i in range(size):
             a = cpos[i]
             fbin = get_bin_number(a, min0, delta)
-            bin = < Py_ssize_t > fbin
+            bin = < Py_ssize_t > floor(fbin)
             if bin < 0 or bin >= bins:
                 continue
             if error_model == 0:
@@ -754,8 +754,8 @@ def histogram2d_engine(radial, azimuthal,
             fbin0 = get_bin_number(c0, pos0_min, delta0)
             fbin1 = get_bin_number(c1, pos1_min, delta1)
 
-            bin0 = <Py_ssize_t> fbin0
-            bin1 = <Py_ssize_t> fbin1
+            bin0 = <Py_ssize_t> floor(fbin0)
+            bin1 = <Py_ssize_t> floor(fbin1)
 
             if (bin0 < 0) or (bin0 >= bins0) or (bin1 < 0) or (bin1 >= bins1):
                     continue

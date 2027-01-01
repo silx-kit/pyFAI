@@ -35,7 +35,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jerome.Kieffer@esrf.fr"
 __license__ = "MIT"
 __copyright__ = "2015-2025 European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "10/11/2026"
+__date__ = "26/12/2026"
 
 import copy
 import json
@@ -55,7 +55,7 @@ import numpy
 from .. import detectors, load, units
 from ..detectors import detector_factory, sensors
 from ..diffmap import DiffMap
-from ..ext import splitPixel
+from ..ext import histogram, splitPixel
 from ..integrator.azimuthal import AzimuthalIntegrator
 from ..integrator.fiber import FiberIntegrator
 from ..io.integration_config import WorkerConfig, WorkerFiberConfig
@@ -893,6 +893,47 @@ class TestBugRegression(unittest.TestCase):
         cp.append(lst, ring=3)
         lst[0][0] = 99
         self.assertEqual(cp.getList()[-1][0], 5., "no aliasing of lists either")
+
+    def test_bug_2958(self):
+        """Pixels just below the lower bound of a range must not end in the first bin (#2958)"""
+        shape = (200, 200)
+        ai = AzimuthalIntegrator(dist=0.1, poni1=0.05, poni2=0.05, wavelength=1e-10,
+                                 detector=detectors.Detector(5e-4, 5e-4, max_shape=shape))
+        img = numpy.ones(shape, dtype=numpy.float32)
+        tth = ai.center_array(shape, unit="2th_deg")
+        chi = ai.center_array(shape, unit="chi_deg")
+        azimuth_range = (70, 110)
+        radial_range = (10, 20)
+        sector = numpy.count_nonzero((tth < 30) & (chi >= azimuth_range[0]) & (chi <= azimuth_range[1]))
+        ring = numpy.histogram(tth, 2, range=radial_range)[0]
+
+        for split in ("no", "bbox"):
+            for algo, impl in (("histogram", "python"), ("histogram", "cython"),
+                               ("csr", "cython"), ("csr", "python"),
+                               ("csc", "cython"), ("lut", "cython")):
+                if (split, impl, algo) == ("bbox", "python", "histogram"):
+                    continue  # does not exist
+                method = (split, algo, impl)
+                # bounding boxes overlapping with the border of the range are counted as well
+                rtol = 1e-6 if split == "no" else 0.05
+                with self.subTest(method=method, axis="azimuthal"):
+                    kwargs = {"radial_range": (0, 30), "azimuth_range": azimuth_range, "unit": "2th_deg",
+                              "polarization_factor": 1.0, "method": method}
+                    res1d = ai.integrate1d(img, 50, **kwargs)
+                    res2d = ai.integrate2d(img, 50, 1, **kwargs)
+                    numpy.testing.assert_allclose(res2d.count.sum(), sector, rtol=rtol)
+                    numpy.testing.assert_allclose(res2d.intensity[0], res1d.intensity, rtol=5e-3)
+                with self.subTest(method=method, axis="radial"):
+                    kwargs = {"radial_range": radial_range, "unit": "2th_deg", "method": method}
+                    numpy.testing.assert_allclose(ai.integrate1d(img, 2, **kwargs).count, ring, rtol=rtol)
+                    numpy.testing.assert_allclose(ai.integrate2d(img, 2, 1, **kwargs).count[0], ring, rtol=rtol)
+
+        # low-level histograms: no value belongs to [-0.5, 0[
+        pos = numpy.array([-0.5, 0.5, 1.5])
+        weights = numpy.ones_like(pos)
+        for function in (histogram._histogram_omp, histogram._histogram_nomp):
+            with self.subTest(function=function.__name__):
+                self.assertEqual(list(function(pos, weights, 2, bin_range=(0, 2))[2]), [1, 1])
 
 class TestBug1703(unittest.TestCase):
     """

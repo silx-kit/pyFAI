@@ -31,7 +31,7 @@ __author__ = "Jérôme Kieffer"
 __contact__ = "Jérôme.Kieffer@esrf.fr"
 __license__ = "MIT"
 __copyright__ = "European Synchrotron Radiation Facility, Grenoble, France"
-__date__ = "04/12/2026"
+__date__ = "26/12/2026"
 
 import copy
 import logging
@@ -525,6 +525,8 @@ class TestRebin1dSector(unittest.TestCase):
         # actually used by the 2D integration to build the reference.
         azim_edges = containers._to_edges(res2d.azimuthal)
         radial_edges = containers._to_edges(res2d.radial)
+        # The innermost pixel sits on the lower edge, rebuilt with a rounding error
+        radial_edges[0] = min(radial_edges[0], self.ai.center_array(unit=self.UNIT).min())
         first, last = 210, 240
         sector = (azim_edges[first], azim_edges[last])
         res1d = res2d.rebin1d(azimuth_range=sector)
